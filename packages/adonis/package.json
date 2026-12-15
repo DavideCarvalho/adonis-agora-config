@@ -99,7 +99,7 @@
   },
   "dependencies": {
     "@adonis-agora/config-core": "workspace:^",
-    "@adonis-agora/filter": "^1.0.0"
+    "@adonis-agora/filter": "^1.0.1"
   },
   "peerDependencies": {
     "@adonis-agora/authkit-client": "^1.0.0",
@@ -119,18 +119,18 @@
     }
   },
   "devDependencies": {
-    "@adonis-agora/authkit-client": "1.0.0",
+    "@adonis-agora/authkit-client": "1.1.1",
     "@adonis-agora/config-dashboard": "workspace:*",
-    "@adonisjs/assembler": "8.6.0",
-    "@adonisjs/core": "7.6.0",
-    "@adonisjs/lucid": "22.4.2",
+    "@adonisjs/assembler": "8.6.2",
+    "@adonisjs/core": "7.7.2",
+    "@adonisjs/lucid": "22.5.1",
     "@types/luxon": "3.7.6",
-    "@types/node": "26.6.6",
-    "better-sqlite3": "13.0.3",
-    "jose": "6.2.15",
+    "@types/node": "26.6.12",
+    "better-sqlite3": "13.2.0",
+    "jose": "6.3.1",
     "luxon": "3.7.2",
     "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": ">=24"
