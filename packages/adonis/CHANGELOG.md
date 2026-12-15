@@ -1,5 +1,13 @@
 # @adonis-agora/config
 
+## 1.1.4
+
+### Patch Changes
+
+- [#50](https://github.com/DavideCarvalho/adonis-agora-config/pull/50) [`e46a908`](https://github.com/DavideCarvalho/adonis-agora-config/commit/e46a908e64b811753c4d417c5cff9e0ca758b4ae) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - chore(deps): refresh dependency versions within patch/minor ranges.
+- Updated dependencies [[`e46a908`](https://github.com/DavideCarvalho/adonis-agora-config/commit/e46a908e64b811753c4d417c5cff9e0ca758b4ae)]:
+  - @adonis-agora/config-core@1.0.1
+
 ## 1.1.3
 
 ### Patch Changes
