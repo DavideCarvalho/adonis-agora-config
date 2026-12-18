@@ -37,5 +37,5 @@ Part of the Agora ecosystem.
 
 `@adonis-agora/config-client/react` reads the keys an app lets the browser see (`browser.keys` in
 `config/config.ts`): `useConfig('site.banner')`, `InertiaConfigProvider` (from
-`/react/inertia`) and `RemoteConfigProvider`, with live updates over transmit. See
+`/react/inertia`) and `RemoteConfigProvider`, with live updates over transmit or `@adonisjs/socket` (polling fallback). See
 https://davidecarvalho.github.io/agora/docs/config/browser

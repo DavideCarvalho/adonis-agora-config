@@ -38,7 +38,7 @@ pattern matches it.
 | Option | Default | |
 | --- | --- | --- |
 | `keys` | none | exact keys (`site.banner`) or prefixes (`support.*`); `*` alone is refused |
-| `realtime` | off | `true` or `{ channel }`: tell open pages when a listed key changes (needs `@adonisjs/transmit`) |
+| `realtime` | off | `true`, `{ channel, transport? }` or `{ transport: 'socket', channel?, middleware? }`: tell open pages when a listed key changes (`transmit` by default, or `@adonisjs/socket`) |
 | `route` | off | a GET route answering `{ version, values }`, for pages without Inertia props |
 
 `browser` applies to a tenant: the app that reads its configuration from a control plane.
@@ -99,7 +99,7 @@ returns them all.
 | --- | --- | --- |
 | `initialPage` | — | `props.initialPage` from `setup` |
 | `prop` | `config` | the shared prop holding `config.browser()` |
-| `realtime` | off | `{ transmit, channel? }`: reload the prop when a listed key changes |
+| `realtime` | off | `{ transmit, channel? }` or `{ socket, channel?, intervalMs? }`: reload the prop when a listed key changes; a failing push transport falls back to polling (`'poll'` forces polling) |
 
 ## Live updates
 
@@ -125,6 +125,34 @@ import transmit from '@adonisjs/transmit/services/main'
 
 transmit.authorize('config/browser', (ctx) => Boolean(ctx.auth.user))
 ```
+
+With `@adonisjs/socket` instead of Transmit, select it on the server and pass the socket client to the
+provider. Register `@adonisjs/socket/provider` in the app, and protect the channel with `middleware`
+if needed (the channel emits a value-free `changed` event carrying `{ version }`):
+
+```ts title="config/config.ts"
+export default defineConfig({
+  topology: 'tenant',
+  tenant: { /* … */ },
+  browser: {
+    keys: ['site.banner', 'support.*'],
+    realtime: { transport: 'socket', middleware: [requireAuth] },
+  },
+})
+```
+
+```tsx title="inertia.tsx"
+import { Socket } from '@adonisjs/socket/client'
+
+const socket = new Socket()
+<InertiaConfigProvider initialPage={props.initialPage} realtime={{ socket }}>
+  <App {...props} />
+</InertiaConfigProvider>
+```
+
+Without Inertia, pass `realtime={{ socket }}` to `RemoteConfigProvider` the same way. When the push
+transport is unavailable or disconnects, the React bindings keep polling the config route every
+`intervalMs` (default 30s).
 
 ## Without Inertia
 
