@@ -1,5 +1,15 @@
 # @adonis-agora/config
 
+## 1.2.0
+
+### Minor Changes
+
+- [#52](https://github.com/DavideCarvalho/adonis-agora-config/pull/52) [`f59ec84`](https://github.com/DavideCarvalho/adonis-agora-config/commit/f59ec84760b87d92e2e4d8beca80b5a527f3829d) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - Standalone and control-plane apps now read their own scope from the store through the same
+  `config.get()` / `config.all()` / `config.nested()` / `config.browser()` / `config.status()` /
+  `config.onChange()` API a tenant uses. A control plane gets its own scope by setting `app` (or
+  `APP_NAME`), with reloadable keys applied live and boot-time keys waiting for a restart. `browser`
+  is accepted on standalone and control-plane apps too.
+
 ## 1.1.4
 
 ### Patch Changes
