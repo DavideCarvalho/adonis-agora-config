@@ -70,7 +70,7 @@ process that coordinates an action emits it: the control plane emits `key.regist
 | `entry.reveal` | a secret value was read through reveal / `--secrets` | app, environment, label, key, version, actor |
 | `sealed.reseal` | a tenant re-sealed values to its active key | app, environment, label, version, actor, keys |
 | `key.registered` | a tenant published its X25519 public keys | app, active, kids, actor |
-| `tenant.reload` | a running tenant applied a version | app, environment, label, version, reloadable, restartRequired |
+| `tenant.reload` | a running tenant, or a standalone/control-plane app's own scope, applied a version | app, environment, label, version, reloadable, restartRequired |
 | `tenant.fetch` | the control plane served a tenant its document (a `304` poll is not an event) | app, environment, label, version, actor, entries, secrets |
 | `crypto.reseal` | `config:crypto:reseal` ran | dryRun, all, scanned, resealed, failed |
 

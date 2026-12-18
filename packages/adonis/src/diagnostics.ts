@@ -82,7 +82,10 @@ export interface ConfigKeyRegisteredPayload {
   actor: string;
 }
 
-/** A running tenant applied a new version: what reloaded, what needs a restart. */
+/**
+ * A running app applied a new version (a tenant, or a standalone/control-plane app's own scope):
+ * what reloaded, what needs a restart.
+ */
 export interface ConfigTenantReloadPayload {
   app: string;
   environment: string;

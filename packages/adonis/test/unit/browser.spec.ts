@@ -139,9 +139,13 @@ describe('browser config', () => {
     expect(() => tenant({ keys: '*' })).toThrow(/browser\.keys must be a list/);
     expect(() => tenant({ keys: ['*'] })).toThrow(/cannot be `\*`/);
     expect(() => tenant({ keys: ['a'], route: 'config.json' })).toThrow(/starting with `\/`/);
+    // A standalone app (or a control plane) has an own scope, so it can expose browser keys too.
     expect(() =>
-      defineConfig({ topology: 'standalone', browser: { keys: ['a'] } } as never),
-    ).toThrow(/only applies to topology "tenant"/);
+      defineConfig({ topology: 'standalone', browser: { keys: ['site.*'] } } as never),
+    ).not.toThrow();
+    expect(() =>
+      defineConfig({ topology: 'standalone', browser: { keys: ['*'] } } as never),
+    ).toThrow(/cannot be `\*`/);
   });
 
   it('serves an entry marked browser on the control plane, without any pattern', async () => {

@@ -9,7 +9,7 @@ Three deployments are supported, with the same vocabulary as the other Agora lib
 | Topology | Owns configuration | Serves tenants | Reads a server |
 | --- | --- | --- | --- |
 | `standalone` | yes, its own scope | no | no |
-| `control-plane` | yes, every app | yes | no |
+| `control-plane` | yes, every app (and its own scope when `app`/`APP_NAME` is set) | yes | no |
 | `tenant` | no | no | yes |
 
 ## Three ways to run it
@@ -19,8 +19,9 @@ Three deployments are supported, with the same vocabulary as the other Agora lib
 - **Federated console**: each app stays standalone, and one console reaches them over
   authenticated commands. The configuration and its keys stay in each app. See
   [Federated console](/docs/config/federated-console).
-- **Hub**: one `control-plane` server owns every app's configuration, and the apps run
-  `topology: 'tenant'`. With `@adonis-agora/authkit-client`'s `service` configured,
+- **Hub**: one `control-plane` server owns every app's configuration — and, with `app` (or
+  `APP_NAME`) set, its own scope too, read through the same `config.get()`/`config.status()` API —
+  and the apps run `topology: 'tenant'`. With `@adonis-agora/authkit-client`'s `service` configured,
   `defineConfig({ topology: 'tenant' })` is the whole app config ([An app](/docs/config/tenant)).
   See the [Agora Hub guide](https://davidecarvalho.github.io/agora/docs/agora-hub).
 
@@ -42,7 +43,7 @@ authkit-server          config control plane          apps
 **authkit-server** — three service tenants, one per app, each with `resource: urn:agora:config` and
 the scopes it needs (`config:read`, plus `config:secrets:read` only where needed).
 
-**The control plane** — an AdonisJS app with `topology: 'control-plane'`, one database (its own), the console and the tables from `stores.lucid()`:
+**The control plane** — an AdonisJS app with `topology: 'control-plane'`, one database (its own), the console and the tables from `stores.lucid()`. Set `app: 'agora-hub'` (or `APP_NAME`) if it also reads configuration of its own; without it, it only serves tenants:
 
 ```sh
 CONFIG_DB_* …          # its database connection
@@ -128,10 +129,10 @@ export default class extends BaseSchema {
 
 ## Rolling out a change
 
-A key marked `reloadable` applies on every tenant within one poll/stream cycle. A boot-time key
-(the database host, an encryption key, a queue name) is written to the store and applied at the next
-deploy — `config.status()` names it as "restart required". That is the whole
-contract: nothing silently half-applies.
+A key marked `reloadable` applies on every tenant — and on a standalone or control-plane app's own
+scope — within one poll/stream cycle. A boot-time key (the database host, an encryption key, a
+queue name) is written to the store and applied at the next deploy — `config.status()` names it as
+"restart required". That is the whole contract: nothing silently half-applies.
 
 ## What is not shared
 
