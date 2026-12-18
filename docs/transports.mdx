@@ -1,30 +1,35 @@
 ---
 title: Transports
-description: How a tenant watches its control plane — HTTP by default, or a broker. Browsers always use HTTP.
+description: How a tenant watches its control plane — HTTP polling by default, or a push transport (transmit, socket, redis, durable). Browsers always use HTTP.
 icon: Radio
 ---
 
 The transport is a **server-to-server** choice: how an app (tenant) hears about a new configuration
 version. The document itself is always fetched over the control plane's HTTP API with the tenant
-token, so a message never carries a value.
+token (conditional GET by ETag), so a notification never carries a value or a secret.
 
 :::info Browsers, the console and public endpoints
-The choice applies **only** to app(tenant) ↔ control-plane traffic. Anything a browser calls — the
+The choice applies **only** to app (tenant) ↔ control-plane traffic. Anything a browser calls — the
 console, a frontend, a public endpoint — always talks HTTP. The control plane keeps its HTTP API
-mounted whatever tenant transport is configured, and a fleet can mix tenants on `http` and on a
-broker. A `transports.redis` control plane still serves `/_config/v1/config` and the console.
+mounted whatever tenant transport is configured, and a fleet can mix tenants on HTTP polling and on
+push transports. A `transports.transmit` or `transports.socket` control plane still serves
+`/_config/v1/config` and the console.
 :::
 
-Nothing configured means `transports.http()`: conditional GET with an ETag, SSE for notifications,
-and polling as a fallback. That is the behavior of every previous version.
+Nothing configured means **HTTP polling** — conditional GET with an ETag every `tenant.intervalMs`
+(default 5s). That is the default since v0.4: no optional peer, no long-lived connection, no stream.
+Native server-sent events on the control plane remain available as an explicit opt-in
+(`tenant.stream: true`) for backward compatibility.
 
-| Driver | Watch | On-demand read | Peer (loaded lazily) |
+| Driver | Watch | On-demand read | Peer (loaded lazily, optional) |
 | --- | --- | --- | --- |
-| `transports.http({ url?, fetch?, timeoutMs? })` (default) | SSE + poll | `GET /v1/config` | none |
+| `transports.http({ url?, fetch?, timeoutMs? })` (default) | HTTP polling (conditional GET / ETag); legacy SSE with `tenant.stream: true` | `GET /v1/config` | none |
+| `transports.transmit({ url?, baseUrl?, channel?, fetch?, token? })` | transmit SSE (`@adonisjs/transmit` protocol) | `GET /v1/config` | `@adonisjs/transmit` on the control plane |
+| `transports.socket({ url?, path?, channel?, middleware?, token? })` | WebSocket (`@adonisjs/socket` v1) | `GET /v1/config` | `@adonisjs/socket` on both sides |
 | `transports.redis({ connection?, prefix?, snapshotTtlSeconds?, secret? })` | pub/sub `changed v=N` + masked snapshot key | `GET /v1/config` | `@adonisjs/redis` |
 | `transports.durable({ controlPlane, from? })` | durable `ControlPlane` event | `GET /v1/config` | `@adonis-agora/durable` (the instance you pass) |
 
-## HTTP (default)
+## HTTP polling (default)
 
 ```ts title="config/config.ts (tenant)"
 import { defineConfig, transports } from '@adonis-agora/config'
@@ -41,7 +46,173 @@ export default defineConfig({
 `url`, `token` and `partition` come from `@adonis-agora/authkit-client`'s `service` here, as on
 [An app](/docs/config/tenant); without it, pass them next to `transport` (each one you pass wins).
 
-`url` overrides `tenant.url`; `fetch` replaces the global fetch for the config requests.
+`url` overrides `tenant.url`; `fetch` replaces the global fetch for the config requests. The tenant
+polls `GET /v1/config` with `If-None-Match` (ETag → `304 Not Modified`) every `tenant.intervalMs`
+(default `5000`). Omit `transport` entirely for the same behavior.
+
+### Legacy native SSE
+
+To keep the control plane's native `GET /v1/config/stream` SSE stream from previous versions, set
+`stream: true` explicitly on the tenant:
+
+```ts title="config/config.ts (tenant)"
+export default defineConfig({
+  topology: 'tenant',
+  tenant: {
+    url: env.get('CONFIG_URL'),
+    partition: 'streaming',
+    token: env.get('CONFIG_TOKEN'),
+    stream: true, // opt-in native SSE; polling still runs as a fallback
+    intervalMs: 30_000, // default with SSE / any push watch
+  },
+})
+```
+
+When a push transport (or `stream: true`) is active, the fallback poll defaults to 30s. With polling
+only it defaults to 5s. `tenant.stream: false` never opens the native stream.
+
+## Transmit (SSE via `@adonisjs/transmit`)
+
+`transports.transmit` broadcasts a value-free `changed` notification over the transmit protocol:
+`GET <base>/__transmit/events?uid=…` for the SSE stream, `POST <base>/__transmit/subscribe` and
+`/unsubscribe` with `{ uid, channel }`. The tenant watch client is self-contained (a small
+`fetch`-based SSE client — Node 24 has no global `EventSource`), so the tenant side needs no extra
+runtime dependency; the control plane uses the optional `@adonisjs/transmit` peer.
+
+```ts title="config/config.ts (control plane)"
+import { defineConfig, transports } from '@adonis-agora/config'
+
+export default defineConfig({
+  topology: 'control-plane',
+  verifyTenant,
+  transport: transports.transmit(),
+})
+```
+
+```ts title="config/config.ts (tenant)"
+import { defineConfig, transports } from '@adonis-agora/config'
+
+export default defineConfig({
+  topology: 'tenant',
+  tenant: {
+    url: env.get('CONFIG_URL'),
+    partition: 'streaming',
+    token: env.get('CONFIG_TOKEN'),
+    transport: transports.transmit(),
+  },
+})
+```
+
+Options:
+
+- `url` — override the control-plane URL (the tenant's document URL too).
+- `baseUrl` — override only the base where `/__transmit` is mounted. Defaults to `url`, then the
+  tenant's control-plane URL. Use it when the control plane lives under a prefix
+  (`https://config.example.com/_config`) and transmit is mounted at the root
+  (`baseUrl: 'https://config.example.com'`).
+- `channel` — channel prefix, default `config`; the scope is always appended
+  (`config/<app>/<environment>/<label>`).
+- `fetch` — custom fetch for config requests and the watch SSE/HTTP calls.
+- `token` — override the bearer token (default: the tenant token from `TenantClient`).
+
+Authentication: the control plane sends the tenant's `Authorization: Bearer <token>` (and the
+`x-config-*` scope headers) on the SSE `GET` and the `POST /subscribe` / `/unsubscribe`. Configure
+your transmit auth to validate that token. Reconnects use exponential backoff and fetch a fresh
+tenant token via the token source on each attempt.
+
+## Socket (WebSocket via `@adonisjs/socket` v1)
+
+`transports.socket` uses `@adonisjs/socket` v1. On the control plane the library registers the
+config channel class itself (extends `BaseChannel`, with `static pattern = config/<app>/<env>/<label>`)
+in the `'socket.router'` container binding, and broadcasts `changed` with
+`{ version, app, environment, label }` on the channel. The write path never depends on the socket
+server being up: a publish failure logs a warning and the stored write stands.
+
+Install the optional peer and register its provider on the **control plane** (and install it on
+tenants too, for `@adonisjs/socket/client`):
+
+```ts title="adonisrc.ts (control plane)"
+providers: [
+  () => import('@adonisjs/socket/provider'),
+  () => import('@adonis-agora/config/config_provider'),
+]
+```
+
+Configure `config/socket.ts` as usual (path, origin, authentication). For tenant watch, the client
+appends the tenant token as `?token=<token>` to the WebSocket URL (browsers cannot set headers), so
+socket authentication should accept and verify that query token — for example against your tenant
+verifier (or the same logic your config control plane uses):
+
+```ts title="config/socket.ts (control plane)"
+import { defineConfig } from '@adonisjs/socket'
+import { verifyTenantToken } from '#config/verify_tenant'
+
+export default defineConfig({
+  websocket: {
+    path: '/socket',
+    async authenticate({ httpContext }) {
+      const token = httpContext.request.qs().token
+      if (typeof token !== 'string' || !token) return false
+      // Verify with your tenant verifier; return a user/scope object or false.
+      const tenant = await verifyTenantToken(token)
+      if (!tenant) return false
+      return { partition: tenant.partition, app: tenant.app, environment: tenant.environment, label: tenant.label }
+    },
+  },
+})
+```
+
+Restrict who may subscribe with channel `middleware` passed to `transports.socket({ middleware })`
+(for example, assert the socket's authenticated user matches the channel's `app`/`environment`/
+`label` params and capability). `static middlewares` are attached to the registered config channel
+class.
+
+```ts title="config/config.ts (control plane)"
+import { defineConfig, transports } from '@adonis-agora/config'
+
+export default defineConfig({
+  topology: 'control-plane',
+  verifyTenant,
+  transport: transports.socket({
+    path: '/socket',
+    middleware: [
+      async (ctx, next) => {
+        const user = ctx.socket.user as { partition?: string } | undefined
+        if (!user?.partition) throw new Error('Forbidden')
+        await next()
+      },
+    ],
+  }),
+})
+```
+
+```ts title="config/config.ts (tenant)"
+import { defineConfig, transports } from '@adonis-agora/config'
+
+export default defineConfig({
+  topology: 'tenant',
+  tenant: {
+    url: env.get('CONFIG_URL'),
+    partition: 'streaming',
+    token: env.get('CONFIG_TOKEN'),
+    transport: transports.socket({ path: '/socket' }),
+  },
+})
+```
+
+Options:
+
+- `url` — override the control-plane URL; the WebSocket origin is derived from it. (The client's
+  `path` replaces the URL pathname, so a control-plane prefix is fine.)
+- `path` — WebSocket path, default `/socket`.
+- `channel` — channel prefix, default `config`; the scope is always appended.
+- `middleware` — channel middlewares attached to the registered config channel class.
+- `token` — override the tenant token query value (default: the tenant token from `TenantClient`).
+
+The tenant watch reconnects with exponential backoff (250ms → 5s by default) and requests a fresh
+tenant token from the token source for each new connection. If the initial connect or subscription
+fails (missing provider/binding, wrong path, auth rejected), it logs a warning and continues with
+HTTP polling — the app never crashes.
 
 ## Redis
 
@@ -112,20 +283,43 @@ export default defineConfig({
 
 Durable is the peer for the **watch** channel only; on-demand reads stay HTTP.
 
-## Mixed fleets
+## Notifications are value-free
 
-A control plane can serve `http` and broker-backed tenants at once:
+Every realtime driver (`transmit`, `socket`, `redis`, `durable`) follows the same convention:
 
-- the HTTP API and SSE are always mounted — browsers/console and `http` tenants are unaffected;
-- the configured `transport` only adds the broker publish (and the snapshot key for Redis);
-- each tenant picks its own watch transport, so a rollout can migrate one app at a time.
+- Channel: `config/<encoded app>/<encoded environment>/<encoded label>` (the `channel` option
+  overrides the `config` prefix). The whole scope is included, so scopes never collide.
+- Event: `changed` (transmit/redis/durable carry the version in the payload).
+- Payload: `{ version, app, environment, label }` only — **never** a config value, secret, or token.
+  On receiving it, the tenant fetches `GET /v1/config` over HTTP with its token and ETag; a tenant
+  that cannot reach HTTP still has its last document/snapshot.
+
+## Polling fallback and mixed fleets
+
+Polling always runs as a fallback, on `tenant.intervalMs` (default `30000` when a push watch or
+native SSE is active, `5000` when polling only). A push notification only triggers an immediate
+conditional GET.
+
+- If the selected transport factory fails to resolve, or the watch cannot connect/subscribe (missing
+  optional peer, missing socket provider/bindings, auth rejection, unreachable server), the library
+  logs a clear warning starting with `[@adonis-agora/config]` and continues with HTTP polling. The
+  app never fails to boot because a realtime transport is unavailable.
+- On the control plane a publish failure logs a warning and never rolls back or fails the stored
+  write; tenants still refresh by polling.
+- The HTTP API and legacy SSE are always mounted — browsers, the console and `http` tenants are
+  unaffected by the configured transport.
+- Each tenant picks its own transport, so a rollout can migrate one app at a time; a control plane
+  can serve HTTP pollers, transmit, socket, redis and durable tenants at the same time.
 
 ## Security
 
-- The watch message is only a version: `changed v=N`. It never carries a value, a secret or a token.
+- Watch messages are value-free: `{ version, app, environment, label }` (or `changed v=N` for redis /
+  durable). They never carry a value, a secret or a token.
 - The data read is the same authenticated `GET /v1/config` as before: the tenant sends its token,
   `verifyTenant` runs on every request, and the partition/capabilities come from the verified token.
-- A shared broker is not a trust boundary; a party that can subscribe learns only that a scope
-  changed, not what it contains.
+- A shared broker/channel is not a trust boundary; a party that can subscribe learns only that a
+  scope changed, not what it contains. Still, scope channel subscriptions with your transport's
+  auth/middleware: transmit validates the bearer token on subscribe (configure its auth), socket
+  validates the `?token=` query on upgrade and channel `middleware` on subscribe.
 - The Redis snapshot is written masked (`config_<...>:snapshot`); secrets are only ever served over
   HTTPS to a token carrying `config:secrets:read`.

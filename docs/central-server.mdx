@@ -60,9 +60,9 @@ stub in `stubs/database` takes the same `{ schema: 'agora' }`). When an upgrade 
 migration that calls `createConfigTables` again: it adds what an existing table lacks, `NULL`-able,
 without rewriting it. `node ace agora:doctor` lists missing columns (`config.schema-columns`).
 
-To announce changes to broker-backed tenants, add `transport: transports.redis(...)` or
-`transports.durable(...)`; the HTTP API stays mounted for browsers, the console and http tenants. See
-[Transports](/docs/config/transports).
+To announce changes to push-backed tenants, add `transport: transports.transmit(...)`,
+`transports.socket(...)`, `transports.redis(...)` or `transports.durable(...)`; the HTTP API stays
+mounted for browsers, the console and polling tenants. See [Transports](/docs/config/transports).
 
 ## Versions, history and rollback
 

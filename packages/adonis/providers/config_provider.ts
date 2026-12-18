@@ -222,9 +222,17 @@ export default class ConfigProvider {
     });
     const bootstrapped = takeTenantBootstrap(key);
     const keys = await this.#tenantKeyring(config, logger);
-    const transport = config.tenant.transport
-      ? await config.tenant.transport({ app: this.app as never })
-      : undefined;
+    let transport: ConfigTransport | undefined;
+    if (config.tenant.transport) {
+      try {
+        transport = await config.tenant.transport({ app: this.app as never });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn(
+          `[@adonis-agora/config] ${config.tenant.partition}: transport unavailable (${message}); falling back to HTTP polling`,
+        );
+      }
+    }
     const client: TenantClient =
       bootstrapped ??
       createTenantClient({
@@ -341,10 +349,17 @@ export default class ConfigProvider {
   ): Promise<ConfigRuntime> {
     const container = this.app.container;
     const codec = await this.#secretCodec(config.crypto);
-    const transport: ConfigTransport | undefined =
-      config.topology === 'control-plane' && config.transport
-        ? await config.transport({ app: this.app as never })
-        : undefined;
+    let transport: ConfigTransport | undefined;
+    if (config.topology === 'control-plane' && config.transport) {
+      try {
+        transport = await config.transport({ app: this.app as never });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn(
+          `[@adonis-agora/config] control-plane transport unavailable (${message}); writes stand and tenants fall back to HTTP polling`,
+        );
+      }
+    }
     const autoCreateSchema = config.autoCreateSchema ?? true;
     const factoryContext: FactoryContext = {
       app: this.app,
@@ -390,6 +405,7 @@ export default class ConfigProvider {
       canRevealSecrets: consoleConfig.revealSecrets,
       ...(config.vault ? { vault: scopedVaultResolver(config.vault) } : {}),
       ...(transport ? { transport } : {}),
+      logger,
       // Every write (console, MCP, command) reaches the streams of this process immediately; another
       // replica catches up on the stream's own 15s version poll.
       ...(controlPlane

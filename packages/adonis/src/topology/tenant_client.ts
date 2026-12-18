@@ -89,11 +89,14 @@ export interface TenantClientOptions {
   /** Publish `keys` to the control plane on connect. Default `true` when `keys` is set. */
   registerKeys?: boolean;
   /**
-   * How the tenant watches the control plane. Default: HTTP SSE + polling. `transports.redis` /
-   * `transports.durable` replace only the watch channel; the document is fetched over HTTP.
+   * How the tenant watches the control plane. Default: HTTP polling (conditional GET). A transport
+   * with `watch` (`transports.transmit`, `transports.socket`, `transports.redis`,
+   * `transports.durable`) replaces the watch channel; the document is always fetched over HTTP.
    */
   transport?: ConfigTransport;
+  /** Open the legacy control-plane SSE stream (`GET /v1/config/stream`). Default `false`. */
   stream?: boolean;
+  /** Poll interval in ms. Default 30000 with a push watch/SSE, 5000 with polling only. */
   intervalMs?: number;
   /** Throw when the server is unreachable AND no snapshot exists. Default `false`. */
   required?: boolean;
@@ -167,9 +170,10 @@ function matches(pattern: string, key: string): boolean {
 
 /**
  * A tenant's configuration: fetched from the control plane (conditional GET by ETag), kept fresh by
- * an SSE stream with polling as a fallback, snapshotted to disk, and split into **boot** values and
- * **live** values. A reloadable key's new value is visible immediately; everything else keeps the
- * value the app booted with until it restarts, which the console and `status()` both report.
+ * the configured watch transport (or legacy SSE when `stream: true`), with polling always running
+ * as a fallback, snapshotted to disk, and split into **boot** values and **live** values. A
+ * reloadable key's new value is visible immediately; everything else keeps the value the app booted
+ * with until it restarts, which the console and `status()` both report.
  */
 export class TenantClient {
   readonly #token: TenantToken;
@@ -315,25 +319,49 @@ export class TenantClient {
     if (this.#keys && this.options.registerKeys !== false) await this.registerKeys();
   }
 
-  /** Loads the configuration and keeps it fresh (stream + polling). */
+  /** Loads the configuration and keeps it fresh (watch transport or SSE + polling fallback). */
   async start(): Promise<void> {
     if (this.#started) return;
     this.#started = true;
     this.#stopped = false;
     // Already loaded once (the bootstrap phase, or `load()`): only the watching starts here.
     if (this.#boot === null) await this.load();
-    const streaming = this.options.stream !== false;
-    const interval = this.options.intervalMs ?? (streaming ? 30_000 : 5_000);
+    const watch = this.options.transport?.watch;
+    const hasWatch = typeof watch === 'function';
+    let watchActive = false;
+    if (hasWatch) {
+      const scope = { app: this.app, environment: this.environment, label: this.label };
+      try {
+        const token = await this.#token.get();
+        const headers = { ...this.#headers(), authorization: `Bearer ${token}` };
+        const stop = await watch!.call(this.options.transport, scope, () => void this.refresh(), {
+          token,
+          headers,
+          url: await this.#base(),
+          getToken: () => this.#token.get(),
+        });
+        if (typeof stop !== 'function') {
+          throw new Error('watch() did not return a stop function');
+        }
+        this.#watchStop = stop;
+        watchActive = true;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.options.logger?.warn(
+          `[@adonis-agora/config] ${this.app}: ${this.options.transport!.kind} watch unavailable (${message}); falling back to HTTP polling`,
+        );
+        this.options.onError?.(error);
+      }
+    }
+    const nativeStream = !watchActive && this.options.stream === true;
+    // Native SSE is opt-in (`stream: true`), and polling is the default when neither a push
+    // transport nor SSE is selected. A push channel keeps the slower 30s safety poll; a watch that
+    // failed falls back to the 5s polling interval unless `intervalMs` was set explicitly.
+    const pushing = watchActive || nativeStream;
+    const interval = this.options.intervalMs ?? (pushing ? 30_000 : 5_000);
     this.#timer = setInterval(() => void this.refresh(), interval);
     this.#timer.unref();
-    if (this.options.transport?.watch) {
-      this.#watchStop = await this.options.transport.watch(
-        { app: this.app, environment: this.environment, label: this.label },
-        () => void this.refresh(),
-      );
-    } else if (streaming) {
-      void this.#openStream();
-    }
+    if (nativeStream) void this.#openStream();
   }
 
   /** The values as the app may use them: reloadable keys from the latest document, the rest from boot. */
@@ -882,7 +910,11 @@ export class TenantClient {
     this.#started = false;
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = undefined;
-    this.#watchStop?.();
+    try {
+      this.#watchStop?.();
+    } catch {
+      // a broken watch stop must not block shutdown
+    }
     this.#watchStop = undefined;
     this.#streamAbort?.abort();
   }

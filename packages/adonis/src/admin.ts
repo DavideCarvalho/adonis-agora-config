@@ -87,10 +87,12 @@ export interface ConfigAdminOptions {
    */
   onChange?: (scope: ConfigScope, version: number) => void;
   /**
-   * Broker transport selected on the control plane (`transports.redis`/`durable`). Writes announce
-   * the new version + a masked snapshot; the HTTP API is untouched.
+   * Transport selected on the control plane (`transports.transmit`/`socket`/`redis`/`durable`).
+   * Writes announce the new version (value-free); the HTTP API is untouched.
    */
   transport?: ConfigTransport;
+  /** Receives a warning when the selected transport cannot publish; the write still stands. */
+  logger?: { warn(message: string): void };
 }
 
 function compare(a: unknown, b: unknown): number {
@@ -110,6 +112,7 @@ export class ConfigAdmin {
   readonly #vault: VaultResolver | undefined;
   readonly #onChange: ((scope: ConfigScope, version: number) => void) | undefined;
   readonly #transport: ConfigTransport | undefined;
+  readonly #logger: { warn(message: string): void } | undefined;
 
   constructor(options: ConfigAdminOptions) {
     this.store = options.store;
@@ -117,9 +120,17 @@ export class ConfigAdmin {
     this.#vault = options.vault;
     this.#onChange = options.onChange;
     this.#transport = options.transport;
+    this.#logger = options.logger;
   }
 
-  /** Announces a new version on the selected broker; never fails the write. */
+  #warnPublish(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    this.#logger?.warn(
+      `[@adonis-agora/config] transport publish failed (${message}); the write stands and tenants keep refreshing over HTTP polling`,
+    );
+  }
+
+  /** Announces a new version on the selected transport; never fails the write. */
   #announce(
     scope: ConfigScope,
     version: number,
@@ -129,9 +140,10 @@ export class ConfigAdmin {
     try {
       void Promise.resolve(
         this.#transport.publish(scope, version, maskDocument(document, false)),
-      ).catch(() => {});
-    } catch {
-      // A broker outage must not roll back a stored write; tenants poll/SSE as a fallback.
+      ).catch((error) => this.#warnPublish(error));
+    } catch (error) {
+      // A broker outage must not roll back a stored write; tenants poll as a fallback.
+      this.#warnPublish(error);
     }
   }
 

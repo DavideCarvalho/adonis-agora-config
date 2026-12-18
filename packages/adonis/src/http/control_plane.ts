@@ -298,6 +298,13 @@ export class ControlPlane {
     }
   }
 
+  #warnPublish(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    this.options.logger?.warn(
+      `[@adonis-agora/config] transport publish failed (${message}); the write stands and tenants keep refreshing over HTTP polling`,
+    );
+  }
+
   async preflight(ctx: HttpContext) {
     this.#cors(ctx);
     ctx.response.header('access-control-allow-methods', 'GET, PUT, POST, OPTIONS');
@@ -475,9 +482,10 @@ export class ControlPlane {
                   result.version,
                   maskDocument(document, false),
                 ),
-              ).catch(() => {});
-            } catch {
-              // Broker outage: the write stands; tenants still poll/SSE.
+              ).catch((error) => this.#warnPublish(error));
+            } catch (error) {
+              // Broker outage: the write stands; tenants still poll.
+              this.#warnPublish(error);
             }
           }
         }

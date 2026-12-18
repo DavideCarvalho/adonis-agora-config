@@ -5,7 +5,8 @@ icon: Plug
 ---
 
 A tenant owns no configuration. It fetches its scope from the control plane at boot, keeps the last
-document on disk, and stays current over a stream with polling as a fallback.
+document on disk, and stays current over its configured watch transport — HTTP polling by default,
+or a push transport — with polling always running as a fallback.
 
 With `@adonis-agora/authkit-client` configured (its `service: { name, clientId, clientSecret }` and
 issuer), one line is enough: the control plane URL, the token and the partition come from it.
@@ -51,15 +52,15 @@ export default defineConfig({
 | `label` | `main` | the scope's label (profile, branch) |
 | `snapshotPath` | none | the last document, for booting during an outage |
 | `required` | `false` | fail the boot when the server is unreachable and no snapshot exists |
-| `stream` | `true` | server-sent events; polling always runs |
-| `intervalMs` | `30000` / `5000` | poll interval, with / without streaming |
-| `watch` | `true` in `web` only | keep the values fresh (stream + polling) in this process; `node ace`, the REPL and tests load once and exit. `true` for a long-running worker started through ace |
+| `stream` | `false` | opt-in legacy native SSE (`/v1/config/stream`); polling always runs |
+| `intervalMs` | `30000` / `5000` | poll interval, with a push watch/SSE / polling only |
+| `watch` | `true` in `web` only | keep the values fresh (push watch/SSE + polling) in this process; `node ace`, the REPL and tests load once and exit. `true` for a long-running worker started through ace |
 | `reloadable` | `[]` | extra keys that may hot-reload, exact or `prefix.*` |
 | `localEnv` | on outside production | let `process.env` win per key (`DB_PORT` for `db.port`) |
 | `env` | `false` | also write the values into `process.env` (unset variables only) |
 | `keyPath` | `storage/config-tenant-key.json` | this app's X25519 private key, sealed with APP_KEY; `false` disables sealed secrets |
 | `registerKey` | `true` | publish the public key to the control plane on connect |
-| `transport` | `transports.http()` | how this app watches the control plane: `transports.redis(...)` or `transports.durable(...)`; the document is still fetched over HTTP |
+| `transport` | HTTP polling | how this app watches the control plane: `transports.http()` (polling), `transports.transmit(...)`, `transports.socket(...)`, `transports.redis(...)` or `transports.durable(...)`; the document is still fetched over HTTP. A missing/unavailable transport logs a warning and falls back to polling |
 
 Without authkit-client's `service` and without the three fields, the web process refuses to boot
 and says which fields are missing and both fixes (`node ace` commands only warn, so

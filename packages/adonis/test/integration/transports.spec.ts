@@ -359,4 +359,43 @@ describe('tenant transports', () => {
     redis.values.set(otherKey, redis.values.get(key)!);
     expect(await tenant.snapshot?.(other)).toBeNull();
   });
+
+  it('never crashes the app when the selected transport factory is unavailable', {
+    timeout: 20_000,
+  }, async () => {
+    const unavailable = async () => {
+      throw new Error('optional peer is not installed');
+    };
+    const controlPlane = await boot(
+      defineConfig({
+        topology: 'control-plane',
+        environment: 'production',
+        verifyTenant,
+        store: stores.memory(),
+        crypto: { keys: ['a-real-app-key-of-32-characters!!'] },
+        console: false,
+        transport: unavailable as never,
+      }) as ConfigConfig,
+    );
+    expect(
+      ((await controlPlane.container.make('agora.config')) as { controlPlane?: unknown })
+        .controlPlane,
+    ).toBeDefined();
+
+    const tenant = await boot(
+      defineConfig({
+        topology: 'tenant',
+        tenant: {
+          url: 'http://127.0.0.1:1/_config',
+          partition: 'shop',
+          token: 'shop-secret',
+          environment: 'production',
+          keyPath: false,
+          transport: unavailable as never,
+        },
+      }) as TenantTopologyConfig,
+    );
+    const runtime = await tenantRuntime(tenant);
+    expect(runtime.status().source).toBe('none');
+  });
 });

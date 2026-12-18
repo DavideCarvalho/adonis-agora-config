@@ -27,6 +27,13 @@ export default defineConfig({
 })
 ```
 
+Tenants poll the control plane over HTTP by default (conditional GET with ETag). For push updates,
+pick a watch transport on both sides: `transports.transmit(...)` (SSE via `@adonisjs/transmit`),
+`transports.socket(...)` (WebSocket via `@adonisjs/socket`), `transports.redis(...)` or
+`transports.durable(...)`. The optional peers load lazily; if a transport is unavailable the tenant
+warns and falls back to HTTP polling. Notifications are value-free (`{ version, app, environment,
+label }`); the document is always fetched over HTTP with the tenant token.
+
 It also ships the console (`/_config`), the `config:entry:*`, `config:history`, `config:rollback`,
 `config:env` and `config:pull` commands, the MCP dev tools and the `agora:doctor` checks, plus a
 remote-safe client (`@adonis-agora/config/client`) for scripts and Sail.

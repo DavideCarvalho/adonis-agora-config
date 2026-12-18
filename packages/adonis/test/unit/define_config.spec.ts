@@ -2,6 +2,7 @@ import { authkitTenantVerifier } from '@adonis-agora/authkit-client';
 import { describe, expect, it } from 'vitest';
 import { defineConfig, resolveStandaloneApp, stores } from '../../src/define_config.js';
 import { sharedSecretVerifier } from '../../src/topology/verify.js';
+import { transports } from '../../src/transports/index.js';
 
 describe('defineConfig', () => {
   it('accepts a control plane with the authkit verifier or a shared secret', () => {
@@ -80,6 +81,42 @@ describe('defineConfig', () => {
         tenant: { url: 'relative', partition: 'shop', token: 's' },
       }),
     ).toThrow(/absolute/);
+  });
+
+  it('accepts every tenant transport, defaulting to HTTP polling when omitted', () => {
+    const base = {
+      topology: 'tenant' as const,
+      tenant: { url: 'https://config.example.com/_config', partition: 'shop', token: 's' },
+    };
+    expect(() => defineConfig(base)).not.toThrow();
+    for (const transport of [
+      transports.http({ timeoutMs: 5_000 }),
+      transports.transmit({ channel: 'config' }),
+      transports.socket({ path: '/socket' }),
+      transports.redis({ prefix: 'config' }),
+      transports.durable({
+        controlPlane: {
+          publishControl: async () => {},
+          onControl: () => {},
+        },
+      }),
+    ]) {
+      expect(() => defineConfig({ ...base, tenant: { ...base.tenant, transport } })).not.toThrow();
+    }
+    expect(() =>
+      defineConfig({
+        topology: 'control-plane',
+        verifyTenant: sharedSecretVerifier({ partitions: { shop: 's' } }),
+        transport: transports.transmit(),
+      }),
+    ).not.toThrow();
+    expect(() =>
+      defineConfig({
+        topology: 'control-plane',
+        verifyTenant: sharedSecretVerifier({ partitions: { shop: 's' } }),
+        transport: transports.socket(),
+      }),
+    ).not.toThrow();
   });
 
   it('accepts a standalone app and a memory store', () => {

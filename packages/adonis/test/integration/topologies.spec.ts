@@ -377,7 +377,7 @@ describe('a config tenant never keeps a process alive (§12)', () => {
     const restore = () => {
       globalThis.fetch = original;
     };
-    const tenant = (watch?: boolean) =>
+    const tenant = (watch?: boolean, stream?: boolean) =>
       defineConfig({
         topology: 'tenant',
         tenant: {
@@ -388,6 +388,7 @@ describe('a config tenant never keeps a process alive (§12)', () => {
           intervalMs: 60_000,
           keyPath: false,
           ...(watch !== undefined ? { watch } : {}),
+          ...(stream !== undefined ? { stream } : {}),
         },
       }) as TenantTopologyConfig;
     return { streams, restore, tenant, base };
@@ -438,19 +439,27 @@ describe('a config tenant never keeps a process alive (§12)', () => {
     }
   });
 
-  it('web streams, and terminate aborts the stream; tenant.watch forces it in a worker', {
+  it('web polls by default, streams when tenant.stream is on, and terminate aborts the stream; tenant.watch forces it in a worker', {
     timeout: 20_000,
   }, async () => {
     const { streams, restore, tenant } = await controlPlaneWithSpy();
     try {
-      const web = await boot(tenant());
+      // Default: HTTP polling, no native SSE stream opened.
+      const polling = await boot(tenant());
+      const pollingRuntime = await runtimeOf(polling);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(pollingRuntime.client?.status().streaming).toBe(false);
+      expect(streams).toHaveLength(0);
+      await polling.terminate();
+
+      const web = await boot(tenant(undefined, true));
       const runtime = await runtimeOf(web);
       await waitFor('the SSE stream', () => runtime.client?.status().streaming === true, 5000);
       expect(streams).toHaveLength(1);
       await web.terminate();
       expect(streams[0]?.aborted).toBe(true);
 
-      const worker = await boot(tenant(true), { environment: 'console' });
+      const worker = await boot(tenant(true, true), { environment: 'console' });
       const workerRuntime = await runtimeOf(worker);
       await waitFor(
         'the worker stream',

@@ -35,8 +35,8 @@ authkit-server          config control plane          apps
   │◄────── client_credentials (urn:agora:config) ───────┤
   │                        │                             │
   │                        │◄──── GET /_config/v1/config ─┤ boot + ETag
-  │                        │───── SSE event: config ────►│ hot reload
-  │                        │◄──── GET /_config/v1/config ─┤ every 30s (fallback)
+  │                        │───── changed notification ──►│ hot reload (transmit/socket/redis/durable)
+  │                        │◄──── GET /_config/v1/config ─┤ polling (5s default; 30s safety poll with push)
 ```
 
 **authkit-server** — three service tenants, one per app, each with `resource: urn:agora:config` and
@@ -76,7 +76,7 @@ cuts the app off at its next token refresh (and closes its stream).
 2. `bin/server.ts` runs `bootstrapConfig()`: it finds the token endpoint through discovery, gets a
    token, fetches the document, writes the snapshot, and fills unset environment variables.
 3. `#start/env` and `config/*.ts` load with those values.
-4. The provider boots, reuses the bootstrap client, and subscribes to the stream.
+4. The provider boots, reuses the bootstrap client, and starts its watch transport (HTTP polling by default) or legacy stream.
 5. The server accepts requests.
 
 Step 2 is optional; without it steps 3 and 4 swap, and `config/*.ts` keep their local values.
@@ -87,7 +87,9 @@ Step 2 is optional; without it steps 3 and 4 swap, and `config/*.ts` keep their 
   concurrent writers produce two ordered versions instead of losing one.
 - **Streams** are in-process: a write on replica A notifies A's streams immediately. A stream on
   replica B polls every 15 seconds and catches up on its own, and every tenant also polls at its own
-  interval. No Redis or pub/sub is required.
+  interval (5s by default, 30s with a push transport). For cross-replica push, select a shared
+  transport (`transports.transmit`, `transports.socket`, `transports.redis` or
+  `transports.durable`); no pub/sub is required for HTTP polling.
 - **Snapshots** are per process/pod, on local disk. Mount a writable directory or accept an empty
   snapshot after a reschedule (the server answers at boot).
 

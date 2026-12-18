@@ -205,6 +205,9 @@ importers:
       '@adonis-agora/filter':
         specifier: ^1.0.1
         version: 1.0.1(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1))(@adonisjs/lucid@22.5.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1))(better-sqlite3@13.2.0)(luxon@3.7.2)(supports-color@10.2.2))
+      '@adonisjs/socket':
+        specifier: ^1.0.0
+        version: 1.0.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1))(react@19.3.1)(typescript@7.0.2)
       '@adonisjs/transmit':
         specifier: ^3.0.0
         version: 3.0.3(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1))
@@ -620,6 +623,31 @@ packages:
       edge.js:
         optional: true
 
+  '@adonisjs/socket@1.0.0':
+    resolution: {integrity: sha512-tsCzKHDhvIhgeZobvavJZcL9UTLnvz3VQepXo/1I7HPFOMWaFesTyrlGWdeFgzfgIKs6f6gFjoi7ksGjc79CdQ==}
+    engines: {node: '>=24.0.0'}
+    peerDependencies:
+      '@adonisjs/assembler': ^8.0.0
+      '@adonisjs/core': ^7.6.0
+      '@opentelemetry/api': ^1.9.0
+      '@opentelemetry/instrumentation': '>=0.200.0 <1.0.0'
+      react: ^18.0.0 || ^19.0.0
+      typescript: ^5.9.0 || ^6.0.0
+      vue: ^3.3.0
+    peerDependenciesMeta:
+      '@adonisjs/assembler':
+        optional: true
+      '@opentelemetry/api':
+        optional: true
+      '@opentelemetry/instrumentation':
+        optional: true
+      react:
+        optional: true
+      typescript:
+        optional: true
+      vue:
+        optional: true
+
   '@adonisjs/transmit@3.0.3':
     resolution: {integrity: sha512-GSghnWeYvITMHDaqOkkIJsO8fDIQ252z0yfdt3NwWs/mHmNxTbKUqydHNY88wXALP3imO+GW/AGlg/0OEXwfJw==}
     engines: {node: '>=20.11.1'}
@@ -1009,6 +1037,10 @@ packages:
 
   '@loaderkit/resolve@1.0.6':
     resolution: {integrity: sha512-G8FdIoF5CypfwmD9rl8BXod5HDn8JqB0CCNBXDTaRZ+yRYhARrrSToX1zg1zy9jX3zLqigsELwhT4gNtkdQAUg==}
+
+  '@lukeed/ms@2.0.2':
+    resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
+    engines: {node: '>=8'}
 
   '@manypkg/find-root@3.1.0':
     resolution: {integrity: sha512-BcSqCyKhBVZ5YkSzOiheMCV41kqAFptW6xGqYSTjkVTl9XQpr+pqHhwgGCOHQtjDCv7Is6EFyA14Sm5GVbVABA==}
@@ -3746,6 +3778,26 @@ snapshots:
       '@adonisjs/assembler': 8.6.2(typescript@7.0.2)
       '@adonisjs/lucid': 22.5.1(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1))(better-sqlite3@13.2.0)(luxon@3.7.2)(supports-color@10.2.2)
 
+  '@adonisjs/socket@1.0.0(@adonisjs/assembler@8.6.2(typescript@7.0.2))(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1))(react@19.3.1)(typescript@7.0.2)':
+    dependencies:
+      '@adonisjs/core': 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1)
+      '@boringnode/bus': 0.10.0
+      '@boringnode/route-matcher': 0.1.2
+      '@lukeed/ms': 2.0.2
+      '@poppinss/middleware': 3.2.7
+      '@types/ws': 8.18.2
+      emittery: 1.2.1
+      ws: 8.23.0
+    optionalDependencies:
+      '@adonisjs/assembler': 8.6.2(typescript@7.0.2)
+      react: 19.3.1
+      typescript: 7.0.2
+    transitivePeerDependencies:
+      - bufferutil
+      - ioredis
+      - mqtt
+      - utf-8-validate
+
   '@adonisjs/transmit@3.0.3(@adonisjs/core@7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1))':
     dependencies:
       '@adonisjs/core': 7.7.2(@adonisjs/assembler@8.6.2(typescript@7.0.2))(supports-color@10.2.2)(youch@4.1.1)
@@ -4127,6 +4179,8 @@ snapshots:
   '@loaderkit/resolve@1.0.6':
     dependencies:
       '@braidai/lang': 1.1.2
+
+  '@lukeed/ms@2.0.2': {}
 
   '@manypkg/find-root@3.1.0':
     dependencies:

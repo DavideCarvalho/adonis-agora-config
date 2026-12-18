@@ -174,9 +174,11 @@ export interface ControlPlaneConfig extends BaseConfig {
    */
   consoleCommands?: ConfigConsoleCommandsConfig;
   /**
-   * How this control plane announces changes to broker-backed tenants (`transports.redis(...)`,
-   * `transports.durable(...)`). The HTTP API stays mounted regardless: browsers, the console and
-   * http tenants always use it.
+   * How this control plane announces changes to push-backed tenants: `transports.transmit(...)`
+   * (SSE over `@adonisjs/transmit`), `transports.socket(...)` (WebSocket over `@adonisjs/socket`),
+   * `transports.redis(...)` or `transports.durable(...)`. The HTTP API stays mounted regardless:
+   * browsers, the console and polling/HTTP tenants always use it, and a missing broker never fails
+   * a write.
    */
   transport?: ConfigTransportFactory;
   /** Tenant only: a standalone app or a control plane serves no values to its own pages. */
@@ -287,7 +289,15 @@ export interface TenantSettings extends TenantConnectionFields {
    * so a deploy during an outage still boots with real configuration.
    */
   snapshotPath?: string;
-  /** Use server-sent events for push updates. Default `true`; polling always runs as a fallback. */
+  /**
+   * Use the control plane's legacy native SSE stream (`GET /v1/config/stream`). Opt-in:
+   * default `false`.
+   *
+   * With no `transport` configured the tenant polls over HTTP (conditional GET). Set
+   * `stream: true` for backward-compatible native SSE, or select a push transport
+   * (`transports.transmit`, `transports.socket`, `transports.redis`, `transports.durable`).
+   * Polling always runs as a fallback.
+   */
   stream?: boolean;
   /**
    * Keep the configuration fresh in this process (the SSE stream, or a broker watch, plus
@@ -296,7 +306,10 @@ export interface TenantSettings extends TenantConnectionFields {
    * started through ace); `false` to load once even in `web`.
    */
   watch?: boolean;
-  /** Poll interval (ms). Default 30000 with streaming, 5000 without. */
+  /**
+   * Poll interval (ms). Default 30000 when a push channel (transport watch or `stream: true`) is
+   * active, 5000 when polling only.
+   */
   intervalMs?: number;
   /** Fail the boot when the server is unreachable AND no snapshot exists. Default `false`. */
   required?: boolean;
@@ -322,9 +335,12 @@ export interface TenantSettings extends TenantConnectionFields {
   /** Publish the public key to the control plane on connect. Default `true` when `keyPath` is on. */
   registerKey?: boolean;
   /**
-   * How this tenant watches the control plane. Default `transports.http()` (SSE + poll); use
-   * `transports.redis(...)` or `transports.durable(...)` to watch over a broker. The document is
-   * always fetched over HTTP with this tenant's token.
+   * How this tenant watches the control plane. Default: HTTP polling (conditional GET, ETag).
+   * `transports.transmit(...)` (SSE via `@adonisjs/transmit`), `transports.socket(...)`
+   * (WebSocket via `@adonisjs/socket`), `transports.redis(...)` and `transports.durable(...)`
+   * replace only the watch channel; `transports.http()` is the explicit polling driver. If the
+   * selected transport is unavailable the tenant logs a warning and keeps polling — the app never
+   * crashes. The document is always fetched over HTTP with this tenant's token.
    */
   transport?: ConfigTransportFactory;
 }

@@ -79,6 +79,11 @@
       "types": "./dist/src/client.d.ts",
       "import": "./dist/src/client.js",
       "default": "./dist/src/client.js"
+    },
+    "./transports": {
+      "types": "./dist/src/transports/index.d.ts",
+      "import": "./dist/src/transports/index.js",
+      "default": "./dist/src/transports/index.js"
     }
   },
   "files": [
@@ -105,16 +110,20 @@
     "@adonis-agora/authkit-client": "^1.0.0",
     "@adonisjs/core": "^7.3.0",
     "@adonisjs/lucid": "^22.4.0",
+    "@adonisjs/socket": "^1.0.0",
     "@adonisjs/transmit": "^3.0.0"
   },
   "peerDependenciesMeta": {
     "@adonisjs/lucid": {
       "optional": true
     },
-    "@adonis-agora/authkit-client": {
+    "@adonisjs/socket": {
       "optional": true
     },
     "@adonisjs/transmit": {
+      "optional": true
+    },
+    "@adonis-agora/authkit-client": {
       "optional": true
     }
   },
