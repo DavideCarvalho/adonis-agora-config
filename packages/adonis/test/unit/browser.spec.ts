@@ -1,6 +1,12 @@
 import type { Server } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { browserChannel, browserValues, changesBrowser, isBrowserKey } from '../../src/browser.js';
+import {
+  browserChannel,
+  browserRealtime,
+  browserValues,
+  changesBrowser,
+  isBrowserKey,
+} from '../../src/browser.js';
 import { defineConfig } from '../../src/define_config.js';
 import { ControlPlane } from '../../src/http/control_plane.js';
 import type { ConfigStore } from '../../src/store/store.js';
@@ -132,6 +138,35 @@ describe('browser config', () => {
     expect(browserChannel({ keys: ['a'], realtime: { channel: 'shop/config' } })).toBe(
       'shop/config',
     );
+    expect(
+      browserChannel({ keys: ['a'], realtime: { transport: 'socket', channel: 'shop/config' } }),
+    ).toBe('shop/config');
+  });
+
+  it('resolves the realtime transport, channel and middleware', () => {
+    expect(browserRealtime(undefined)).toBeUndefined();
+    expect(browserRealtime({ keys: ['a'] })).toBeUndefined();
+    expect(browserRealtime({ keys: ['a'], realtime: true })).toEqual({
+      transport: 'transmit',
+      channel: 'config/browser',
+      middleware: [],
+    });
+    expect(browserRealtime({ keys: ['a'], realtime: { channel: 'shop/config' } })).toEqual({
+      transport: 'transmit',
+      channel: 'shop/config',
+      middleware: [],
+    });
+    const middleware = [() => {}];
+    expect(
+      browserRealtime({
+        keys: ['a'],
+        realtime: { transport: 'socket', channel: 'shop/config', middleware },
+      }),
+    ).toEqual({
+      transport: 'socket',
+      channel: 'shop/config',
+      middleware,
+    });
   });
 
   it('refuses a browser block that cannot work', () => {
@@ -139,6 +174,15 @@ describe('browser config', () => {
     expect(() => tenant({ keys: '*' })).toThrow(/browser\.keys must be a list/);
     expect(() => tenant({ keys: ['*'] })).toThrow(/cannot be `\*`/);
     expect(() => tenant({ keys: ['a'], route: 'config.json' })).toThrow(/starting with `\/`/);
+    expect(() => tenant({ keys: ['a'], realtime: { transport: 'redis' } })).toThrow(
+      /browser\.realtime\.transport must be/,
+    );
+    expect(() => tenant({ keys: ['a'], realtime: { channel: '' } })).toThrow(
+      /browser\.realtime\.channel must be/,
+    );
+    expect(() => tenant({ keys: ['a'], realtime: { middleware: 'nope' } })).toThrow(
+      /browser\.realtime\.middleware must be/,
+    );
     expect(() =>
       defineConfig({ topology: 'standalone', browser: { keys: ['a'] } } as never),
     ).toThrow(/only applies to topology "tenant"/);

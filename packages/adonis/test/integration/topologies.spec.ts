@@ -19,6 +19,12 @@ import { sharedSecretVerifier } from '../../src/topology/verify.js';
 import { addressOf, type Handler, serve } from '../http_harness.js';
 
 const broadcasts: Array<{ channel: string; payload: Record<string, unknown> }> = [];
+const socketEmissions: Array<{
+  channel: string;
+  event: string;
+  payload: Record<string, unknown>;
+}> = [];
+const socketChannels: Array<{ pattern?: string; middlewares?: unknown[] }> = [];
 
 /**
  * Stands in for `@adonisjs/transmit`'s provider: it binds `transmit` in the container, and
@@ -31,6 +37,28 @@ class FakeTransmitProvider {
     this.app.container.singleton('transmit' as never, () => ({
       broadcast: (channel: string, payload: Record<string, unknown>) =>
         broadcasts.push({ channel, payload }),
+    }));
+  }
+}
+
+/** Stands in for `@adonisjs/socket`'s provider (bindings `socket` and `socket.router`). */
+class FakeSocketProvider {
+  constructor(protected app: ApplicationService) {}
+  register() {
+    this.app.container.singleton('socket' as never, () => ({
+      to: (channel: string) => ({
+        emit: (event: string, payload: Record<string, unknown>) =>
+          socketEmissions.push({ channel, event, payload }),
+      }),
+    }));
+    this.app.container.singleton('socket.router' as never, () => ({
+      register: (channel: { pattern?: string; middlewares?: unknown[] }) => {
+        if (socketChannels.some((existing) => existing.pattern === channel.pattern)) {
+          throw new Error(`channel ${channel.pattern} is already registered`);
+        }
+        socketChannels.push(channel);
+      },
+      list: () => socketChannels.map((channel) => ({ pattern: channel.pattern })),
     }));
   }
 }
@@ -73,7 +101,11 @@ function root(): URL {
 /** A real AdonisJS app: the core providers plus the config provider, no shortcuts. */
 async function boot(
   config: ConfigConfig,
-  options: { transmit?: boolean; environment?: 'web' | 'console' | 'repl' } = {},
+  options: {
+    transmit?: boolean;
+    socket?: boolean;
+    environment?: 'web' | 'console' | 'repl';
+  } = {},
 ): Promise<ApplicationService> {
   const ignitor = new IgnitorFactory()
     .withCoreProviders()
@@ -83,6 +115,7 @@ async function boot(
         providers: [
           () => import('../../providers/config_provider.js'),
           ...(options.transmit ? [async () => ({ default: FakeTransmitProvider as never })] : []),
+          ...(options.socket ? [async () => ({ default: FakeSocketProvider as never })] : []),
         ],
       },
       config: { config },
@@ -340,6 +373,75 @@ describe('real Adonis apps: standalone and control plane', () => {
     await waitFor('the browser broadcast', () => broadcasts.length > 0);
     expect(broadcasts).toEqual([
       { channel: 'config/browser', payload: { version: expect.any(Number) } },
+    ]);
+    expect(tenant.browser()).toEqual({ 'site.banner': 'new' });
+  });
+  it('broadcasts browser changes over a socket channel, with middlewares', {
+    timeout: 30_000,
+  }, async () => {
+    socketEmissions.length = 0;
+    socketChannels.length = 0;
+    const controlApp = await boot(
+      defineConfig({
+        topology: 'control-plane',
+        environment: 'production',
+        verifyTenant: sharedSecretVerifier({
+          partitions: {
+            shop: { secret: 'shop-secret', capabilities: ['config:read', 'config:secrets:read'] },
+          },
+        }),
+        store: stores.memory(),
+        crypto: { keys: ['a-real-app-key-of-32-characters!!'] },
+        console: false,
+      }) as ConfigConfig,
+    );
+    const controlRuntime = await runtimeOf(controlApp);
+    const controlPlane = controlRuntime.controlPlane as never;
+    const base = await serveControlPlane(controlPlane);
+    const scope = { app: 'shop', environment: 'production', label: 'main' };
+    const admin = new ConfigAdmin({
+      store: controlRuntime.store as never,
+      onChange: (changed, version) =>
+        (controlPlane as { bus: { publish(scope: never, version: number): void } }).bus.publish(
+          changed as never,
+          version,
+        ),
+    });
+    const actor = { actor: 'integration' };
+    await admin.setEntry(scope, 'site.banner', { value: 'old', reloadable: true }, actor);
+    const middleware = [async (_ctx: unknown, next: () => Promise<void>) => next()];
+    const tenantApp = await boot(
+      defineConfig({
+        topology: 'tenant',
+        tenant: {
+          url: base,
+          partition: 'shop',
+          token: 'shop-secret',
+          environment: 'production',
+          stream: true,
+          intervalMs: 60_000,
+          keyPath: false,
+        },
+        browser: {
+          keys: ['site.*'],
+          realtime: { transport: 'socket', middleware },
+          route: '/_config/browser',
+        },
+      }) as TenantTopologyConfig,
+      { socket: true },
+    );
+    const tenant = (await runtimeOf(tenantApp)) as Awaited<ReturnType<typeof runtimeOf>> & {
+      browser(): Record<string, unknown>;
+    };
+    await waitFor('the tenant fetch', () => tenant.get('site.banner') === 'old');
+    expect(socketChannels).toHaveLength(1);
+    expect(socketChannels[0]?.pattern).toBe('config/browser');
+    expect(socketChannels[0]?.middlewares).toBe(middleware);
+
+    await admin.setEntry(scope, 'site.banner', { value: 'new' }, actor);
+    await waitFor('the browser socket broadcast', () => socketEmissions.length > 0);
+    expect(socketEmissions).toEqual([
+      { channel: 'config/browser', event: 'changed', payload: { version: expect.any(Number) } },
     ]);
     expect(tenant.browser()).toEqual({ 'site.banner': 'new' });
   });

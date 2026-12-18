@@ -4,6 +4,29 @@ import type { ConfigChangeSet } from './topology/tenant_client.js';
 /** The default transmit channel for browser config changes. */
 export const DEFAULT_BROWSER_CHANNEL = 'config/browser';
 
+/** Push transport for browser live updates. */
+export type BrowserRealtimeTransport = 'transmit' | 'socket';
+
+/** Options for `browser.realtime` when an object is given. */
+export interface BrowserRealtimeConfig {
+  /**
+   * Which push transport to use. Default `'transmit'` (the legacy `realtime: true` shape).
+   * `'socket'` needs `@adonisjs/socket` on the tenant (provider registered) and on the browser.
+   */
+  transport?: BrowserRealtimeTransport;
+  /** Channel name. Default `config/browser`. */
+  channel?: string;
+  /** Socket only: channel middlewares (`static middlewares` on the registered browser channel). */
+  middleware?: unknown[];
+}
+
+/** Resolved browser realtime settings. */
+export interface ResolvedBrowserRealtime {
+  transport: BrowserRealtimeTransport;
+  channel: string;
+  middleware: unknown[];
+}
+
 /** `browser` in `config/config.ts`: the keys a tenant may send to the browser. */
 export interface BrowserConfig {
   /**
@@ -13,11 +36,11 @@ export interface BrowserConfig {
    */
   keys?: string[];
   /**
-   * Live updates over `@adonisjs/transmit`: when a listed key changes and the change applies
-   * without a restart, broadcasts `{ version }` on the channel (default `config/browser`). The
-   * message carries no values: the page reloads them.
+   * Live updates over `@adonisjs/transmit` (default) or `@adonisjs/socket` (`transport: 'socket'`):
+   * when a listed key changes and the change applies without a restart, broadcasts `{ version }` on
+   * the channel (default `config/browser`). The message carries no values: the page reloads them.
    */
-  realtime?: boolean | { channel?: string };
+  realtime?: boolean | BrowserRealtimeConfig;
   /**
    * A GET route answering `{ version, values }` with the browser keys, for pages that do not get
    * them as Inertia props (`route: '/_config/browser'`). Off when omitted.
@@ -80,6 +103,22 @@ export function browserChannel(config: BrowserConfig | undefined): string | unde
   return (typeof realtime === 'object' && realtime.channel) || DEFAULT_BROWSER_CHANNEL;
 }
 
+/** The resolved transport, channel and middleware of `browser.realtime`, or undefined when off. */
+export function browserRealtime(
+  config: BrowserConfig | undefined,
+): ResolvedBrowserRealtime | undefined {
+  const realtime = config?.realtime;
+  if (!realtime) return undefined;
+  if (realtime === true) {
+    return { transport: 'transmit', channel: DEFAULT_BROWSER_CHANNEL, middleware: [] };
+  }
+  return {
+    transport: realtime.transport ?? 'transmit',
+    channel: realtime.channel || DEFAULT_BROWSER_CHANNEL,
+    middleware: realtime.middleware ?? [],
+  };
+}
+
 /** Refuses a `browser` block that cannot work. */
 export function assertBrowserConfig(config: BrowserConfig): void {
   if (
@@ -97,5 +136,27 @@ export function assertBrowserConfig(config: BrowserConfig): void {
   }
   if (config.route !== undefined && !config.route.startsWith('/')) {
     throw new Error('config: browser.route must be a path starting with `/`');
+  }
+  const realtime = config.realtime;
+  if (realtime !== undefined && realtime !== null && typeof realtime !== 'boolean') {
+    if (typeof realtime !== 'object' || Array.isArray(realtime)) {
+      throw new Error('config: browser.realtime must be a boolean or an object');
+    }
+    if (
+      realtime.transport !== undefined &&
+      realtime.transport !== 'transmit' &&
+      realtime.transport !== 'socket'
+    ) {
+      throw new Error('config: browser.realtime.transport must be "transmit" or "socket"');
+    }
+    if (
+      realtime.channel !== undefined &&
+      (typeof realtime.channel !== 'string' || !realtime.channel.trim())
+    ) {
+      throw new Error('config: browser.realtime.channel must be a non-empty string');
+    }
+    if (realtime.middleware !== undefined && !Array.isArray(realtime.middleware)) {
+      throw new Error('config: browser.realtime.middleware must be an array');
+    }
   }
 }

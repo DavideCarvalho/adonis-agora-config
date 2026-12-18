@@ -3,7 +3,12 @@ import type { HttpContext } from '@adonisjs/core/http';
 import type { ApplicationService } from '@adonisjs/core/types';
 import { ConfigAdmin } from '../src/admin.js';
 import { type AppKey, appKeyOf } from '../src/app_key.js';
-import { browserChannel, browserValues, changesBrowser } from '../src/browser.js';
+import {
+  browserRealtime,
+  browserValues,
+  changesBrowser,
+  type ResolvedBrowserRealtime,
+} from '../src/browser.js';
 import {
   type CryptoOptions,
   createConfigKeyring,
@@ -83,6 +88,7 @@ import {
 } from '../src/topology/tenant_client.js';
 import { DEFAULT_TENANT_KEY_PATH, TenantKeyring } from '../src/topology/tenant_keyring.js';
 import { resolveTenantVerifier } from '../src/topology/verify.js';
+import type { ChannelRouterLike, SocketServiceLike } from '../src/transports/socket.js';
 import type { ConfigTransport } from '../src/transports/types.js';
 
 declare module '@adonisjs/core/types' {
@@ -124,6 +130,43 @@ function spaDirectory(): string {
 
 interface TransmitLike {
   broadcast(channel: string, payload: Record<string, unknown>): void;
+}
+
+interface BaseChannelModuleLike {
+  BaseChannel?: new (...args: never[]) => object;
+}
+
+/**
+ * Registers the browser realtime channel class in `@adonisjs/socket`'s router, unless a channel
+ * with the same pattern is already registered. The class extends the router's `BaseChannel`
+ * directly, as required by `@adonisjs/socket`.
+ */
+export function ensureBrowserSocketChannel(
+  router: ChannelRouterLike,
+  BaseChannel: new (...args: never[]) => object,
+  pattern: string,
+  middleware: unknown[] = [],
+): boolean {
+  let existing: Array<{ pattern: string }> = [];
+  try {
+    existing = typeof router.list === 'function' ? router.list() : [];
+  } catch {
+    existing = [];
+  }
+  if (existing.some((channel) => channel.pattern === pattern)) return false;
+
+  class ConfigBrowserChannel extends BaseChannel {
+    static pattern = pattern;
+    static middlewares = middleware;
+  }
+  Object.defineProperty(ConfigBrowserChannel, 'name', { value: 'ConfigBrowserChannel' });
+  if (!middleware.length) delete (ConfigBrowserChannel as { middlewares?: unknown }).middlewares;
+  try {
+    router.register(ConfigBrowserChannel);
+  } catch (error) {
+    if (!String((error as Error)?.message ?? error).includes('already registered')) throw error;
+  }
+  return true;
 }
 
 /**
@@ -753,7 +796,7 @@ export default class ConfigProvider {
   }
 
   /**
-   * `browser` in config/config.ts: the optional GET route, and the transmit broadcast when a key the
+   * `browser` in config/config.ts: the optional GET route, and the push broadcast when a key the
    * browser reads changes. Neither runs in ace: a command serves no page.
    */
   async #browser(runtime: ConfigRuntime, logger: { warn(message: string): void }): Promise<void> {
@@ -775,23 +818,9 @@ export default class ConfigProvider {
           .as('agora_config.browser');
       });
     }
-    const channel = browserChannel(browser);
-    if (!channel) return;
-    // The `transmit` binding, read once the app has booted. Not `@adonisjs/transmit/services/main`:
-    // that module fills its default export only after boot, so importing it here (before boot)
-    // would keep `undefined` and every broadcast would be lost.
-    let transmit: TransmitLike | undefined;
-    await this.app.booted(async () => {
-      try {
-        transmit = (await this.app.container.make('transmit' as never)) as TransmitLike;
-        if (typeof transmit?.broadcast !== 'function') throw new Error('no broadcast');
-      } catch {
-        transmit = undefined;
-        logger.warn(
-          '[@adonis-agora/config] browser.realtime is on but @adonisjs/transmit is not installed/configured',
-        );
-      }
-    });
+    const realtime = browserRealtime(browser);
+    if (!realtime) return;
+    const publish = this.#browserPublisher(realtime, logger);
     const keys = browser.keys ?? [];
     // What the browser read before this change: unmarking a key must reach open pages too.
     let before = new Set(Object.keys(runtime.browser()));
@@ -799,15 +828,79 @@ export default class ConfigProvider {
       const now = new Set(Object.keys(runtime.browser()));
       const was = before;
       before = now;
-      if (!transmit || !changesBrowser(change, keys, (key) => was.has(key) || now.has(key))) return;
+      if (!publish || !changesBrowser(change, keys, (key) => was.has(key) || now.has(key))) return;
       try {
-        transmit.broadcast(channel, { version: change.version });
+        publish({ version: change.version });
       } catch (error) {
         logger.warn(
           `[@adonis-agora/config] browser.realtime broadcast failed: ${(error as Error).message}`,
         );
       }
     });
+  }
+
+  /**
+   * Resolves the push transport for browser realtime once the app has booted (socket channels can
+   * only be registered after `@adonisjs/socket/provider` is ready). A missing or broken optional peer
+   * warns once and leaves pages to their HTTP route / polling.
+   */
+  #browserPublisher(
+    realtime: ResolvedBrowserRealtime,
+    logger: { warn(message: string): void },
+  ): (payload: { version: number }) => void {
+    const { transport, channel, middleware } = realtime;
+    let publish: ((payload: { version: number }) => void) | undefined;
+    void this.app.booted(async () => {
+      if (transport === 'transmit') {
+        // The `transmit` binding, read once the app has booted. Not
+        // `@adonisjs/transmit/services/main`: that module fills its default export only after boot,
+        // so importing it here (before boot) would keep `undefined` and every broadcast would be
+        // lost.
+        try {
+          const transmit = (await this.app.container.make('transmit' as never)) as TransmitLike;
+          if (typeof transmit?.broadcast !== 'function') throw new Error('no broadcast');
+          publish = (payload) => transmit.broadcast(channel, payload);
+        } catch {
+          logger.warn(
+            '[@adonis-agora/config] browser.realtime is on but @adonisjs/transmit is not installed/configured',
+          );
+        }
+        return;
+      }
+      try {
+        const container = this.app.container;
+        if (
+          typeof container.hasBinding === 'function' &&
+          (!container.hasBinding('socket' as never) ||
+            !container.hasBinding('socket.router' as never))
+        ) {
+          throw new Error(
+            "@adonisjs/socket is not installed or its provider is not registered (`'socket'`/`'socket.router'` missing)",
+          );
+        }
+        const socket = (await container.make('socket' as never)) as SocketServiceLike;
+        const router = (await container.make('socket.router' as never)) as ChannelRouterLike;
+        if (typeof socket?.to !== 'function') throw new Error("'socket' binding has no to()");
+        if (typeof router?.register !== 'function') {
+          throw new Error("'socket.router' binding has no register()");
+        }
+        const module = (await import('@adonisjs/socket')) as BaseChannelModuleLike;
+        if (typeof module.BaseChannel !== 'function') {
+          throw new Error('@adonisjs/socket does not export BaseChannel');
+        }
+        ensureBrowserSocketChannel(router, module.BaseChannel, channel, middleware);
+        publish = (payload) => {
+          void socket.to(channel).emit('changed', payload);
+        };
+      } catch (error) {
+        logger.warn(
+          `[@adonis-agora/config] browser.realtime transport "${transport}" is unavailable (${(error as Error).message}); keeping HTTP polling`,
+        );
+      }
+    });
+    return (payload) => {
+      if (publish) publish(payload);
+    };
   }
 
   /**

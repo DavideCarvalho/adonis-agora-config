@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useConfig } from '../../src/react/index.js';
+import { fakeSocket } from './fake_socket.js';
 import { fakeTransmit } from './fake_transmit.js';
 
 type Listener = (event: { detail: { page: { props: Record<string, unknown> } } }) => void;
@@ -60,5 +61,26 @@ describe('InertiaConfigProvider', () => {
     unmount();
     expect(state.deliver).toBeUndefined();
     expect(listeners.size).toBe(0);
+  });
+  it('reloads the config prop when the server says a value changed over a socket', async () => {
+    reloads.length = 0;
+    const { socket, state } = fakeSocket();
+    const { unmount } = render(
+      <InertiaConfigProvider
+        initialPage={{ props: {} }}
+        prop="settings"
+        realtime={{ socket, channel: 'shop/config' }}
+      >
+        <Banner />
+      </InertiaConfigProvider>,
+    );
+    await vi.waitFor(() => expect(state.subscribed).toBe(true));
+    expect(state.channels).toEqual(['shop/config']);
+    state.deliver!({ version: 7 });
+    expect(reloads).toEqual([{ only: ['settings'] }]);
+    unmount();
+    expect(state.stopped).toBe(true);
+    expect(state.unsubscribed).toBe(true);
+    expect(state.stateHandler).toBeUndefined();
   });
 });

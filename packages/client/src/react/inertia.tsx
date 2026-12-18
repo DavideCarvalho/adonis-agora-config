@@ -2,8 +2,9 @@ import { router } from '@inertiajs/react';
 import { type ReactNode, useEffect, useState } from 'react';
 import {
   ConfigProvider,
+  type ConfigRealtimeProp,
   type ConfigValues,
-  type TransmitLike,
+  configRealtimeOptions,
   useConfigRealtime,
 } from './index.js';
 
@@ -13,27 +14,30 @@ export interface InertiaConfigProviderProps {
   /** The shared prop holding `config.browser()`. Default `config`. */
   prop?: string;
   /**
-   * Live updates: with `browser.realtime` in `config/config.ts` and `@adonisjs/transmit`, reloads
-   * the prop (`router.reload({ only: [prop] })`) when a value the browser reads changes.
+   * Live updates: with `browser.realtime` in `config/config.ts`, reloads the prop
+   * (`router.reload({ only: [prop] })`) when a value the browser reads changes. Supports Transmit
+   * (`realtime={{ transmit }}`), Socket (`realtime={{ socket }}`, server `transport: 'socket'`) and
+   * polling (`realtime="poll"`); a push transport that fails falls back to polling. Omitted or
+   * `false` leaves Inertia's own visits as the only refresh.
    */
-  realtime?: { transmit: TransmitLike; channel?: string };
+  realtime?: ConfigRealtimeProp;
+  /** Default fallback poll interval (ms) when `realtime` omits `intervalMs`. */
+  pollMs?: number;
   children: ReactNode;
 }
 
 function Realtime({
-  transmit,
-  channel,
+  realtime,
+  pollMs,
   prop,
 }: {
-  transmit: TransmitLike;
-  channel: string | undefined;
+  realtime: ConfigRealtimeProp;
+  pollMs: number | undefined;
   prop: string;
 }) {
-  useConfigRealtime({
-    transmit,
-    ...(channel ? { channel } : {}),
-    onChange: () => router.reload({ only: [prop] }),
-  });
+  useConfigRealtime(
+    configRealtimeOptions(realtime, pollMs ?? 30_000, () => router.reload({ only: [prop] })),
+  );
   return null;
 }
 
@@ -44,7 +48,7 @@ function Realtime({
  * ```tsx
  * setup({ el, App, props }) {
  *   createRoot(el).render(
- *     <InertiaConfigProvider initialPage={props.initialPage} realtime={{ transmit }}>
+ *     <InertiaConfigProvider initialPage={props.initialPage} realtime={{ socket }}>
  *       <App {...props} />
  *     </InertiaConfigProvider>,
  *   )
@@ -55,6 +59,7 @@ export function InertiaConfigProvider({
   initialPage,
   prop = 'config',
   realtime,
+  pollMs,
   children,
 }: InertiaConfigProviderProps) {
   const [values, setValues] = useState<ConfigValues>(
@@ -72,9 +77,9 @@ export function InertiaConfigProvider({
   );
   return (
     <ConfigProvider values={values}>
-      {realtime ? (
-        <Realtime transmit={realtime.transmit} channel={realtime.channel} prop={prop} />
-      ) : null}
+      {realtime === undefined || realtime === false ? null : (
+        <Realtime realtime={realtime} pollMs={pollMs} prop={prop} />
+      )}
       {children}
     </ConfigProvider>
   );

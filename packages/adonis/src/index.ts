@@ -35,9 +35,13 @@ export {
 export { type BootstrapOptions, type BootstrapResult, bootstrapConfig } from './bootstrap.js';
 export {
   type BrowserConfig,
+  type BrowserRealtimeConfig,
+  type BrowserRealtimeTransport,
+  browserRealtime,
   browserValues,
   DEFAULT_BROWSER_CHANNEL,
   isBrowserKey,
+  type ResolvedBrowserRealtime,
 } from './browser.js';
 export {
   ConfigClient,

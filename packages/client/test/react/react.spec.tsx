@@ -2,6 +2,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigProvider, RemoteConfigProvider, useConfig } from '../../src/react/index.js';
+import { fakeSocket } from './fake_socket.js';
 import { fakeTransmit } from './fake_transmit.js';
 
 afterEach(cleanup);
@@ -55,6 +56,69 @@ describe('RemoteConfigProvider', () => {
     banner = 'new';
     await act(async () => state.deliver!({ version: 2 }));
     expect(await screen.findByText('new')).toBeTruthy();
+  });
+
+  it('subscribes over a socket, reloads on its changed event and cleans up', async () => {
+    let banner = 'old';
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ version: 1, values: { 'site.banner': banner } }), {
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    const { socket, state } = fakeSocket();
+    const { unmount } = render(
+      <RemoteConfigProvider
+        url="/_config/browser"
+        fetch={fetch as never}
+        realtime={{ socket, channel: 'shop/config' }}
+      >
+        <Banner />
+      </RemoteConfigProvider>,
+    );
+    expect(await screen.findByText('old')).toBeTruthy();
+    await vi.waitFor(() => expect(state.subscribed).toBe(true));
+    expect(state.connected).toBe(true);
+    expect(state.channels).toEqual(['shop/config']);
+    expect(state.events).toEqual(['changed']);
+
+    banner = 'new';
+    await act(async () => state.deliver!({ version: 2 }));
+    expect(await screen.findByText('new')).toBeTruthy();
+    unmount();
+    expect(state.stopped).toBe(true);
+    expect(state.unsubscribed).toBe(true);
+  });
+
+  it('falls back to polling when the socket transport fails', async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ version: 1, values: { 'site.banner': 'polled' } }), {
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const failingSocket = {
+      connect: async () => {
+        throw new Error('socket unavailable');
+      },
+      channel: () => {
+        throw new Error('unused');
+      },
+    };
+    render(
+      <RemoteConfigProvider
+        url="/_config/browser"
+        fetch={fetch as never}
+        realtime={{ socket: failingSocket, intervalMs: 10 }}
+      >
+        <Banner />
+      </RemoteConfigProvider>,
+    );
+    expect(await screen.findByText('polled')).toBeTruthy();
+    await vi.waitFor(() => expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('falling back to polling'));
+    warn.mockRestore();
   });
 
   it('keeps the current values when a request fails', async () => {
