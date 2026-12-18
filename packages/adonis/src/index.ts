@@ -111,6 +111,7 @@ export {
   resetKnownTenants,
   type TenantPresence,
 } from './http/control_plane.js';
+export { LocalConfig, type LocalConfigOptions, type ServerStatus } from './local_config.js';
 export { LucidStore, type LucidStoreOptions } from './store/lucid_store.js';
 export { MemoryStore } from './store/memory_store.js';
 export {

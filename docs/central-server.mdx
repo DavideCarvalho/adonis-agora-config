@@ -4,8 +4,15 @@ description: One server owns every app's configuration, with versions, history a
 icon: Server
 ---
 
-A control plane has no configuration of its own; it stores everyone else's. Every write is a new
-immutable version of one **scope**: an app (the partition), an environment and a label.
+A control plane stores every app's configuration in one place. Every write is a new immutable
+version of one **scope**: an app (the partition), an environment and a label.
+
+It can also hold its own configuration. Set `app` (or `APP_NAME`) and the control plane reads its
+own scope from the same store, with the same boot/live split a tenant gets: `config.get()`,
+`config.all()`, `config.nested()`, `config.browser()`, `config.status()` and `config.onChange()`
+all work for it, and a reloadable key written through the console or another replica applies
+without a restart. Without either, the control plane has no scope of its own and only serves
+tenants.
 
 ```ts title="config/config.ts"
 import env from '#start/env'
@@ -13,6 +20,7 @@ import { defineConfig, sharedSecretVerifier, stores } from '@adonis-agora/config
 
 export default defineConfig({
   topology: 'control-plane',
+  app: 'agora-hub', // this server's own scope in the store; omit (and APP_NAME) to serve tenants only
   verifyTenant: sharedSecretVerifier({
     partitions: {
       streaming: env.get('CONFIG_SECRET_STREAMING'),

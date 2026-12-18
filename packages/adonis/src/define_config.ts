@@ -106,7 +106,8 @@ export interface StandaloneConfig extends BaseConfig {
   topology?: 'standalone';
   /**
    * This app's name (the partition). Default on a standalone: `APP_NAME` when set; otherwise the
-   * runtime has no default app and the console/CLI ask for one (`--app`). A tenant always
+   * runtime has no scope of its own (`config.get()` falls back, `config.all()` is empty,
+   * `config.status()` is undefined) and the console/CLI ask for one (`--app`). A tenant always
    * takes its `tenant.partition`.
    */
   app?: string;
@@ -132,13 +133,24 @@ export interface StandaloneConfig extends BaseConfig {
    * ```
    */
   consoleCommands?: ConfigConsoleCommandsConfig;
-  /** Tenant only: a standalone app or a control plane serves no values to its own pages. */
-  browser?: never;
+  /**
+   * What this app's pages may read (`config.browser()`, `@adonis-agora/config-client/react`): the
+   * entries marked `browser` in its own scope plus `keys`, and whether a change reaches open pages
+   * live. Secrets, vault references and sealed entries never reach the browser.
+   */
+  browser?: BrowserConfig;
 }
 
 /** The server every app connects to. */
 export interface ControlPlaneConfig extends BaseConfig {
   topology: 'control-plane';
+  /**
+   * This app's own name (the partition) in the same store as the tenants' configuration. When set
+   * (or `APP_NAME`), the control plane reads its own scope like a standalone app: `config.get()`,
+   * `config.all()`, `config.browser()`, `config.status()` and `config.onChange()` all work for it.
+   * Without either, it has no scope of its own and only serves tenants.
+   */
+  app?: string;
   /**
    * Validates a tenant's token. TOP LEVEL, in the same place in every Agora lib, and it accepts the
    * three forms: a function, a class instance, or `() => import('./verifier.js')`. The app, the
@@ -179,8 +191,12 @@ export interface ControlPlaneConfig extends BaseConfig {
    * http tenants always use it.
    */
   transport?: ConfigTransportFactory;
-  /** Tenant only: a standalone app or a control plane serves no values to its own pages. */
-  browser?: never;
+  /**
+   * What this app's pages may read (`config.browser()`, `@adonis-agora/config-client/react`): the
+   * entries marked `browser` in its own scope plus `keys`, and whether a change reaches open pages
+   * live. Secrets, vault references and sealed entries never reach the browser.
+   */
+  browser?: BrowserConfig;
 }
 
 /** {@link StandaloneConfig.consoleCommands}. */
@@ -410,14 +426,7 @@ export function defineConfig(config: ConfigConfig): ConfigConfig {
     }
   }
   const browser = (config as { browser?: BrowserConfig }).browser;
-  if (browser !== undefined) {
-    if (config.topology !== 'tenant') {
-      throw new Error(
-        'config: `browser` only applies to topology "tenant" (the app that reads its configuration)',
-      );
-    }
-    assertBrowserConfig(browser);
-  }
+  if (browser !== undefined) assertBrowserConfig(browser);
   if (config.topology !== 'control-plane' && raw.verifyTenant !== undefined) {
     throw new Error('config: `verifyTenant` only applies to topology "control-plane"');
   }

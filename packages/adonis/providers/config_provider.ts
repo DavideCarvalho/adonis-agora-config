@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { type ConfigScope, DEFAULT_LABEL } from '@adonis-agora/config-core';
 import type { HttpContext } from '@adonisjs/core/http';
 import type { ApplicationService } from '@adonisjs/core/types';
 import { ConfigAdmin } from '../src/admin.js';
@@ -64,6 +65,7 @@ import {
   UNSIGNED_CHANNEL,
 } from '../src/federation/redis_channel.js';
 import { ControlPlane } from '../src/http/control_plane.js';
+import { LocalConfig } from '../src/local_config.js';
 import type { ConfigRuntime } from '../src/runtime.js';
 import { setRuntime } from '../src/services/accessor.js';
 import { inSchema, type SqlDatabase } from '../src/sql.js';
@@ -76,6 +78,7 @@ import {
   TenantFieldsError,
 } from '../src/topology/tenant_auto.js';
 import {
+  type ConfigChangeSet,
   createTenantClient,
   type TenantClient,
   takeTenantBootstrap,
@@ -114,6 +117,11 @@ function oncePerReason(logger: { warn(message: string): void }): (error: unknown
   };
 }
 
+/** Whether two scopes name the same app, environment and label. */
+function sameScope(a: ConfigScope, b: ConfigScope): boolean {
+  return a.app === b.app && a.environment === b.environment && a.label === b.label;
+}
+
 /** This console's id in the `'agora.consoles'` registry. */
 export const CONSOLE_ID = 'config';
 
@@ -131,10 +139,11 @@ interface TransmitLike {
  * `services/main`.
  *
  * - **control plane**: mounts the tenant API under `/_config/v1`, the console (SPA + JSON API)
- *   under `/_config` and the dev tools; registers the `agora:doctor` checks.
+ *   under `/_config` and the dev tools; registers the `agora:doctor` checks. When it has an `app`
+ *   (or `APP_NAME`), it also reads its own scope from the store like a standalone app.
  * - **tenant**: loads the configuration before the first request, keeps it fresh and emits the
  *   reload/restart events.
- * - **standalone**: own scope, console, commands; no tenant API.
+ * - **standalone**: own scope read from the store, console, commands; no tenant API.
  *
  * The tenant's values reach `config/*.ts` only through `@adonis-agora/config/bootstrap` in
  * `bin/server.ts`, because config files load before any provider boots.
@@ -155,6 +164,10 @@ export default class ConfigProvider {
   #consoleAuth: ResolvedConsoleAuth | undefined;
   /** `@adonis-agora/crypto` and authkit-client in this app, looked up once (web only). */
   #siblings: Promise<ConsoleSiblings> | undefined;
+  /** Watches the server's own scope: the broker watch, the control plane's bus and the version poll. */
+  #localWatchStop: (() => void) | undefined;
+  #localBusStop: (() => void) | undefined;
+  #localTimer: NodeJS.Timeout | undefined;
 
   constructor(protected app: ApplicationService) {}
 
@@ -259,28 +272,8 @@ export default class ConfigProvider {
     }
     const watch = config.tenant.watch ?? this.app.getEnvironment() === 'web';
     if (watch) await client.start();
-    client.onChange((change) => {
-      emitConfig('tenant.reload', {
-        app: status.app,
-        environment: status.environment,
-        label: status.label,
-        version: change.version,
-        reloadable: change.reloadable,
-        restartRequired: change.restartRequired,
-      });
-      if (change.reloadable.length > 0) {
-        logger.info(
-          `[@adonis-agora/config] hot-reloaded ${change.reloadable.length} key(s): ${change.reloadable.join(', ')}`,
-        );
-      }
-      if (change.restartRequired.length > 0) {
-        logger.warn(
-          `[@adonis-agora/config] restart required for ${change.restartRequired.length} key(s): ${change.restartRequired.join(', ')}`,
-        );
-      }
-      void this.#emit(change);
-    });
     const status = client.status();
+    this.#reportChanges(status, (listener) => client.onChange(listener), logger);
     if (status.source === 'snapshot') {
       logger.warn(
         `[@adonis-agora/config] ${status.app}: booted from the snapshot at v${status.version} (${status.lastError ?? 'server unreachable'})`,
@@ -296,8 +289,10 @@ export default class ConfigProvider {
       localEnv: status.localEnv,
       get: (k, fallback) => client.get(k, fallback),
       all: () => client.values(),
+      nested: () => client.nested(),
       browser: () => browserValues(client, config.browser?.keys ?? []),
       status: () => client.status(),
+      onChange: (listener) => client.onChange(listener),
     };
     this.#runtime = runtime;
     setRuntime(runtime);
@@ -365,10 +360,8 @@ export default class ConfigProvider {
     const store: ConfigStore = await (config.store ?? stores.lucid())(factoryContext);
     await store.setup?.();
 
-    const app =
-      config.topology === 'standalone'
-        ? (resolveStandaloneApp(config.app, process.env.APP_NAME) ?? '')
-        : '';
+    const app = resolveStandaloneApp(config.app, process.env.APP_NAME) ?? '';
+    const vault = config.vault ? scopedVaultResolver(config.vault) : undefined;
     const consoleConfig = resolveConsoleConfig(config.console, { environment });
 
     let controlPlane: ControlPlane | undefined;
@@ -380,28 +373,76 @@ export default class ConfigProvider {
         environment,
         ...(config.prefix ? { prefix: config.prefix } : {}),
         ...(config.corsOrigins ? { corsOrigins: config.corsOrigins } : {}),
-        ...(config.vault ? { vault: scopedVaultResolver(config.vault) } : {}),
+        ...(vault ? { vault } : {}),
         ...(transport ? { transport } : {}),
         logger,
       });
     }
+    // The server app's own scope: read from the same store as the tenants' configuration, split
+    // into boot and reloadable values exactly like a tenant's document. No app name (neither
+    // `app` nor `APP_NAME`): a control plane has no scope of its own and only serves tenants.
+    const scope: ConfigScope = { app, environment, label: DEFAULT_LABEL };
+    const local = app
+      ? new LocalConfig({
+          store,
+          scope,
+          ...(vault ? { vault } : {}),
+          logger,
+        })
+      : undefined;
+    if (local) await local.load();
     const admin = new ConfigAdmin({
       store,
       canRevealSecrets: consoleConfig.revealSecrets,
-      ...(config.vault ? { vault: scopedVaultResolver(config.vault) } : {}),
+      ...(vault ? { vault } : {}),
       ...(transport ? { transport } : {}),
-      // Every write (console, MCP, command) reaches the streams of this process immediately; another
-      // replica catches up on the stream's own 15s version poll.
-      ...(controlPlane
+      // Every write (console, MCP, command) reaches the streams of this process immediately, and a
+      // write to this app's own scope refreshes its runtime too; another replica catches up on the
+      // stream's own version poll (or the broker watch when a transport is configured).
+      ...(controlPlane || local
         ? {
-            onChange: (scope, version) => {
-              controlPlane!.bus.publish(scope, version);
+            onChange: (changed: ConfigScope, version: number) => {
+              controlPlane?.bus.publish(changed, version);
+              if (local && sameScope(local.scope, changed)) void local.refresh();
             },
           }
         : {}),
     });
     this.#admin = admin;
     this.#consoleConfig = consoleConfig;
+    if (local) {
+      this.#reportChanges(local.scope, (listener) => local.onChange(listener), logger);
+      if (controlPlane) {
+        this.#localBusStop = controlPlane.bus.subscribe((changed) => {
+          if (sameScope(changed, local.scope)) void local.refresh();
+        });
+      }
+      if (this.#isWeb()) {
+        if (transport?.watch) {
+          try {
+            this.#localWatchStop = await transport.watch(local.scope, () => void local.refresh());
+          } catch (error) {
+            logger.warn(
+              `[@adonis-agora/config] could not watch the broker for ${local.scope.app}'s own configuration (${error instanceof Error ? error.message : String(error)})`,
+            );
+          }
+        }
+        this.#localTimer = setInterval(() => {
+          void (async () => {
+            try {
+              if (store.latestVersion) {
+                const latest = await store.latestVersion(local.scope);
+                if (latest === local.version) return;
+              }
+              await local.refresh();
+            } catch {
+              // The next poll tries again; `refresh()` records a read failure itself.
+            }
+          })();
+        }, 30_000);
+        this.#localTimer.unref();
+      }
+    }
     logger.info(
       `[@adonis-agora/config] ${config.topology ?? 'standalone'} on ${environment}${controlPlane ? ` at ${config.topology === 'control-plane' ? (config.prefix ?? '/_config') : ''}/v1` : ''}`,
     );
@@ -413,10 +454,12 @@ export default class ConfigProvider {
       ...(controlPlane ? { controlPlane } : {}),
       secrets: codec !== undefined,
       localEnv: false,
-      get: (_key, fallback) => fallback,
-      all: () => ({}),
-      browser: () => ({}),
-      status: () => undefined,
+      get: (key, fallback) => (local ? local.get(key, fallback) : fallback),
+      all: () => local?.values() ?? {},
+      nested: () => local?.nested() ?? {},
+      browser: () => (local ? browserValues(local, config.browser?.keys ?? []) : {}),
+      status: () => local?.status(),
+      onChange: (listener) => local?.onChange(listener) ?? (() => {}),
     };
     this.#runtime = runtime;
     setRuntime(runtime);
@@ -514,6 +557,35 @@ export default class ConfigProvider {
     } catch {
       return { info: () => {}, warn: () => {} };
     }
+  }
+
+  /** Publishes a configuration change: the reload diagnostic, logs, emitter events. */
+  #reportChanges(
+    scope: { app: string; environment: string; label: string },
+    subscribe: (listener: (change: ConfigChangeSet) => void) => () => void,
+    logger: { info(message: string): void; warn(message: string): void },
+  ): void {
+    subscribe((change) => {
+      emitConfig('tenant.reload', {
+        app: scope.app,
+        environment: scope.environment,
+        label: scope.label,
+        version: change.version,
+        reloadable: change.reloadable,
+        restartRequired: change.restartRequired,
+      });
+      if (change.reloadable.length > 0) {
+        logger.info(
+          `[@adonis-agora/config] hot-reloaded ${change.reloadable.length} key(s): ${change.reloadable.join(', ')}`,
+        );
+      }
+      if (change.restartRequired.length > 0) {
+        logger.warn(
+          `[@adonis-agora/config] restart required for ${change.restartRequired.length} key(s): ${change.restartRequired.join(', ')}`,
+        );
+      }
+      void this.#emit(change);
+    });
   }
 
   /** Emits `config:reloaded` / `config:restart-required` on the app's emitter, when there is one. */
@@ -733,7 +805,7 @@ export default class ConfigProvider {
       const router = await this.app.container.make('router');
       runtime.controlPlane.register(router as never);
     });
-    if (runtime.topology === 'tenant') await this.#browser(runtime, logger);
+    await this.#browser(runtime, logger);
   }
 
   /**
@@ -742,9 +814,9 @@ export default class ConfigProvider {
    */
   async #browser(runtime: ConfigRuntime, logger: { warn(message: string): void }): Promise<void> {
     const config = this.app.config.get<ConfigConfig | undefined>('config');
-    const browser = config?.topology === 'tenant' ? config.browser : undefined;
-    const client = runtime.client;
-    if (!browser || !client || this.#isConsole()) return;
+    const browser = config?.browser;
+    // A server without an own scope (`app`/`APP_NAME` unset) has no document to serve the browser.
+    if (!browser || !runtime.status() || this.#isConsole()) return;
     if (browser.route) {
       const route = browser.route;
       await this.app.booted(async () => {
@@ -754,7 +826,7 @@ export default class ConfigProvider {
         router
           .get(route, (ctx: HttpContext) => {
             ctx.response.header('cache-control', 'no-store');
-            return { version: client.status().version, values: runtime.browser() };
+            return { version: runtime.status()?.version ?? 0, values: runtime.browser() };
           })
           .as('agora_config.browser');
       });
@@ -779,7 +851,7 @@ export default class ConfigProvider {
     const keys = browser.keys ?? [];
     // What the browser read before this change: unmarking a key must reach open pages too.
     let before = new Set(Object.keys(runtime.browser()));
-    client.onChange((change) => {
+    runtime.onChange((change) => {
       const now = new Set(Object.keys(runtime.browser()));
       const was = before;
       before = now;
@@ -969,6 +1041,12 @@ export default class ConfigProvider {
   }
 
   async shutdown(): Promise<void> {
+    if (this.#localTimer) clearInterval(this.#localTimer);
+    this.#localTimer = undefined;
+    this.#localWatchStop?.();
+    this.#localWatchStop = undefined;
+    this.#localBusStop?.();
+    this.#localBusStop = undefined;
     await this.#consoleChannel?.close();
     this.#consoleChannel = undefined;
     this.#consoleAuth = undefined;

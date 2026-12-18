@@ -41,7 +41,8 @@ pattern matches it.
 | `realtime` | off | `true` or `{ channel }`: tell open pages when a listed key changes (needs `@adonisjs/transmit`) |
 | `route` | off | a GET route answering `{ version, values }`, for pages without Inertia props |
 
-`browser` applies to a tenant: the app that reads its configuration from a control plane.
+`browser` applies to a tenant, and to a standalone or control-plane app that reads its own scope
+(`app` or `APP_NAME` set): it serves the entries marked `browser` plus `keys` from that scope.
 
 ## Reading the values on the server
 

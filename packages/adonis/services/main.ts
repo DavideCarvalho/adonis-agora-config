@@ -51,7 +51,7 @@ const config = {
 
   /** The same values as nested JSON (`db.port` → `{ db: { port } }`). */
   nested(): Record<string, ConfigValue> {
-    return getRuntime().client?.nested() ?? {};
+    return hasRuntime() ? getRuntime().nested() : {};
   },
 
   get environment(): string | undefined {
@@ -66,7 +66,10 @@ const config = {
     return hasRuntime() ? getRuntime().topology : undefined;
   },
 
-  /** Where a tenant's values came from, its version and whether it is running stale. */
+  /**
+   * Where the values came from, the version and whether they are running stale: a tenant's loaded
+   * document, or the server app's own scope (`source: 'store'`).
+   */
   status() {
     return hasRuntime() ? getRuntime().status() : undefined;
   },
@@ -81,9 +84,12 @@ const config = {
     return hasRuntime() ? getRuntime().store : undefined;
   },
 
-  /** Subscribes to a tenant's changes; returns an unsubscribe function. */
+  /**
+   * Subscribes to changes: a tenant's fetched document, or the server app's own scope. Returns an
+   * unsubscribe function.
+   */
   onChange(listener: (change: ConfigChangeSet) => void): () => void {
-    return getRuntime().client?.onChange(listener) ?? (() => {});
+    return hasRuntime() ? getRuntime().onChange(listener) : () => {};
   },
 };
 
