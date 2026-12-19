@@ -8,6 +8,7 @@ import {
   unflattenObject,
 } from '@adonis-agora/config-core';
 import type { VaultResolver } from './define_config.js';
+import { filteredChangeListener } from './key_pattern.js';
 import type { ConfigStore } from './store/store.js';
 import type { ConfigChangeSet } from './topology/tenant_client.js';
 
@@ -312,7 +313,20 @@ export class LocalConfig {
     };
   }
 
-  onChange(listener: (change: ConfigChangeSet) => void): () => void {
+  /**
+   * Subscribes to changes. With a pattern (`sentinel.*`, `site.banner`), only fires when a
+   * reloadable key matching it was applied live.
+   */
+  onChange(listener: (change: ConfigChangeSet) => void): () => void;
+  onChange(pattern: string, listener: (change: ConfigChangeSet) => void): () => void;
+  onChange(
+    patternOrListener: string | ((change: ConfigChangeSet) => void),
+    maybeListener?: (change: ConfigChangeSet) => void,
+  ): () => void {
+    const listener =
+      typeof patternOrListener === 'function'
+        ? patternOrListener
+        : filteredChangeListener(patternOrListener, maybeListener);
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }

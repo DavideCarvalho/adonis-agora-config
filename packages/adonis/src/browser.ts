@@ -1,4 +1,5 @@
 import { type ConfigEntryView, type ConfigValue, isHiddenEntry } from '@adonis-agora/config-core';
+import { matchesConfigKeyPattern } from './key_pattern.js';
 import type { ConfigChangeSet } from './topology/tenant_client.js';
 
 /** The default transmit channel for browser config changes. */
@@ -31,13 +32,9 @@ export interface BrowserSource {
   entries(): Record<string, ConfigEntryView>;
 }
 
-function matches(pattern: string, key: string): boolean {
-  return pattern.endsWith('*') ? key.startsWith(pattern.slice(0, -1)) : pattern === key;
-}
-
 /** Whether a key is listed in `browser.keys`. */
 export function isBrowserKey(patterns: readonly string[], key: string): boolean {
-  return patterns.some((pattern) => matches(pattern, key));
+  return patterns.some((pattern) => matchesConfigKeyPattern(pattern, key));
 }
 
 /**
