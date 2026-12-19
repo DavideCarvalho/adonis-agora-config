@@ -1,5 +1,13 @@
 # @adonis-agora/config
 
+## 1.3.0
+
+### Minor Changes
+
+- [#53](https://github.com/DavideCarvalho/adonis-agora-config/pull/53) [`99918c9`](https://github.com/DavideCarvalho/adonis-agora-config/commit/99918c9357d213c69e210d6e07f7e3534ed543c6) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - `config.onChange(pattern, listener)` fires only when a reloadable key matching the pattern (exact or `sentinel.*` prefix) changed, on tenants and on the control plane's own scope. The existing `config.onChange(listener)` keeps receiving every change.
+  
+  The default export also reads config paths by property: `config.sentinel.mode` reads `sentinel.mode` live (nested paths return a live proxy, working with spread, `Object.keys` and `JSON.stringify`). Service methods keep precedence over a top-level key of the same name; `config.get(key)` remains the explicit form.
+
 ## 1.2.0
 
 ### Minor Changes
