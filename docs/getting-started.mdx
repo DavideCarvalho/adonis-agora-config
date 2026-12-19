@@ -136,10 +136,13 @@ of `bin/server.ts`. Use it when you do not want the `.env` precedence.
 import config from '@adonis-agora/config/services/main'
 
 config.get('checkout.timeoutMs', 3000) // reloadable: applies without a restart
-config.get('db.host')                 // boot-time: needs a restart
-config.all()                          // every resolved value
-config.status()                       // source, version, staleness
+config.checkout.timeoutMs              // the same, reading the live value on every access
+config.get('db.host')                  // boot-time: needs a restart
+config.all()                           // every resolved value
+config.status()                        // source, version, staleness
 ```
+
+Property access traverses the dot paths (`config.sentinel.mode` reads `sentinel.mode`) and returns a live proxy for nested keys, so a reloadable key is visible without re-reading the root. The service methods (`get`, `all`, `nested`, `status`, `onChange`, …) win if a top-level key has the same name; use `config.get(key)` for those. `config.nested()` returns a plain snapshot, for serialization and Inertia shared data.
 
 ## Write a value
 
