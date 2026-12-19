@@ -282,8 +282,11 @@ describe('real Adonis apps: standalone and control plane', () => {
     expect(runtime.topology).toBe('standalone');
     expect(appConfig.app).toBe('integration-standalone');
     expect(appConfig.get('db.host')).toBe('db-1');
+    expect(appConfig.db.host).toBe('db-1');
+    expect(appConfig.feature.flag).toBe('off');
     expect(appConfig.get('stripe.secret')).toBe('sk_live');
     expect(appConfig.get('missing', 'fallback')).toBe('fallback');
+    expect(appConfig.missing).toBeUndefined();
     expect(appConfig.nested()).toMatchObject({ db: { host: 'db-1' }, feature: { flag: 'off' } });
     expect(appConfig.browser()).toEqual({ 'site.banner': 'hello' });
     expect(appConfig.status()).toMatchObject({
@@ -321,6 +324,7 @@ describe('real Adonis apps: standalone and control plane', () => {
     // wait for a restart.
     await callConsolePut(router, 'integration-standalone', 'feature.flag', { value: 'on' });
     await waitFor('the reloadable flag', () => appConfig.get('feature.flag') === 'on');
+    expect(appConfig.feature.flag).toBe('on');
     await callConsolePut(router, 'integration-standalone', 'db.host', { value: 'db-2' });
     await callConsolePut(router, 'integration-standalone', 'site.banner', { value: 'new' });
     await waitFor(
@@ -330,6 +334,7 @@ describe('real Adonis apps: standalone and control plane', () => {
     await waitFor('the browser broadcast', () => broadcasts.length > 0);
 
     expect(appConfig.get('db.host')).toBe('db-1');
+    expect(appConfig.db.host).toBe('db-1');
     expect(appConfig.browser()).toEqual({ 'site.banner': 'new' });
     expect(changes.some((change) => change.reloadable.includes('feature.flag'))).toBe(true);
     expect(changes.some((change) => change.restartRequired.includes('db.host'))).toBe(true);
@@ -372,7 +377,8 @@ describe('real Adonis apps: standalone and control plane', () => {
     expect(runtime.topology).toBe('control-plane');
     expect(appConfig.app).toBe('integration-hub');
     expect(appConfig.get('own.host')).toBe('hub-1');
-    expect(appConfig.get('own.flag')).toBe('off');
+    expect(appConfig.own.host).toBe('hub-1');
+    expect(appConfig.own.flag).toBe('off');
     expect(appConfig.get('db.host', 'missing')).toBe('missing');
     expect(appConfig.nested()).toMatchObject({ own: { host: 'hub-1', flag: 'off' } });
     expect(appConfig.status()).toMatchObject({
@@ -406,10 +412,13 @@ describe('real Adonis apps: standalone and control plane', () => {
       () => appConfig.get('own.flag') === 'on' && appConfig.status()?.version === 3,
     );
     expect(appConfig.get('own.host')).toBe('hub-1');
+    expect(appConfig.own.host).toBe('hub-1');
+    expect(appConfig.own.flag).toBe('on');
 
     await callConsolePut(router, 'shop', 'feature.flag', { value: 'tenant-on' });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(appConfig.get('feature.flag', 'missing')).toBe('missing');
+    expect(appConfig.feature).toBeUndefined();
     expect(appConfig.get('own.flag')).toBe('on');
   });
 
@@ -431,6 +440,7 @@ describe('real Adonis apps: standalone and control plane', () => {
     expect(control.app).toBe('');
     expect(appConfig.status()).toBeUndefined();
     expect(appConfig.get('anything', 'fallback')).toBe('fallback');
+    expect(appConfig.anything).toBeUndefined();
     expect(appConfig.all()).toEqual({});
     expect(appConfig.nested()).toEqual({});
     expect(appConfig.browser()).toEqual({});
@@ -450,6 +460,7 @@ describe('real Adonis apps: standalone and control plane', () => {
     expect(standalone.app).toBe('');
     expect(appConfig.status()).toBeUndefined();
     expect(appConfig.get('anything', 'fallback')).toBe('fallback');
+    expect(appConfig.anything).toBeUndefined();
     expect(appConfig.all()).toEqual({});
   });
 

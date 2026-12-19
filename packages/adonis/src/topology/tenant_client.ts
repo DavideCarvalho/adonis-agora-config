@@ -11,6 +11,7 @@ import {
   unflattenObject,
 } from '@adonis-agora/config-core';
 import { entryAad } from '../crypto/secrets.js';
+import { filteredChangeListener } from '../key_pattern.js';
 import type { ConfigTransport } from '../transports/types.js';
 import type { TenantKeyring } from './tenant_keyring.js';
 import { TenantUrl, type TenantUrlSource } from './tenant_url.js';
@@ -581,7 +582,20 @@ export class TenantClient {
     }
   }
 
-  onChange(listener: (change: ConfigChangeSet) => void): () => void {
+  /**
+   * Subscribes to changes. With a pattern (`sentinel.*`, `site.banner`), only fires when a
+   * reloadable key matching it was applied live.
+   */
+  onChange(listener: (change: ConfigChangeSet) => void): () => void;
+  onChange(pattern: string, listener: (change: ConfigChangeSet) => void): () => void;
+  onChange(
+    patternOrListener: string | ((change: ConfigChangeSet) => void),
+    maybeListener?: (change: ConfigChangeSet) => void,
+  ): () => void {
+    const listener =
+      typeof patternOrListener === 'function'
+        ? patternOrListener
+        : filteredChangeListener(patternOrListener, maybeListener);
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }

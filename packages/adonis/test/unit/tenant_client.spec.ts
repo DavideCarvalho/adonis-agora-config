@@ -490,6 +490,45 @@ describe('tenant client', () => {
     expect(tenant.status().lastError).toMatch(/401/);
   });
 
+  it('onChange(pattern, listener) only fires for matching reloadable keys', async () => {
+    const store = memoryConfig();
+    await seedConfig(store, testScope, [
+      { key: 'sentinel.mode', value: 'count', reloadable: true },
+      { key: 'sentinel.boot', value: 'a' },
+      { key: 'other.flag', value: 'off', reloadable: true },
+    ]);
+    const { url } = await startServer(store);
+    const tenant = client({
+      url,
+      partition: 'shop',
+      token: 'shop-secret',
+      stream: false,
+      intervalMs: 60_000,
+    });
+    const hits: string[][] = [];
+    tenant.onChange('sentinel.*', (change) => hits.push(change.reloadable));
+    await tenant.start();
+
+    await store.write(testScope, [{ key: 'sentinel.boot', value: 'b' }], {
+      actor: 'ann',
+      now: new Date().toISOString(),
+    });
+    await tenant.refresh();
+    await store.write(testScope, [{ key: 'other.flag', value: 'on' }], {
+      actor: 'ann',
+      now: new Date().toISOString(),
+    });
+    await tenant.refresh();
+    expect(hits).toEqual([]);
+
+    await store.write(testScope, [{ key: 'sentinel.mode', value: 'block' }], {
+      actor: 'ann',
+      now: new Date().toISOString(),
+    });
+    await tenant.refresh();
+    expect(hits).toEqual([['sentinel.mode']]);
+  });
+
   it('reads a token source object or a function', async () => {
     const fromFn = createTenantClient({
       url: 'http://127.0.0.1:1/_config',

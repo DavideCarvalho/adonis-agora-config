@@ -234,4 +234,49 @@ describe('LocalConfig', () => {
     expect(local.get('feature.flag')).toBe('on');
     expect(seen[0]).toMatchObject({ reloadable: ['feature.flag'], added: ['feature.flag'] });
   });
+
+  it('onChange(pattern, listener) only fires for reloadable keys matching the pattern', async () => {
+    const store = memoryConfig();
+    await seedConfig(store, testScope, [
+      { key: 'sentinel.mode', value: 'count', reloadable: true },
+      { key: 'sentinel.boot', value: 'a' },
+      { key: 'checkout.timeoutMs', value: 3000, reloadable: true },
+      { key: 'other.flag', value: 'off', reloadable: true },
+    ]);
+    const local = new LocalConfig({ store, scope: testScope });
+    await local.load();
+    const prefix: string[][] = [];
+    const exact: string[][] = [];
+    local.onChange('sentinel.*', (change) => prefix.push(change.reloadable));
+    local.onChange('checkout.timeoutMs', (change) => exact.push(change.reloadable));
+    expect(() => local.onChange('sentinel.*', undefined as never)).toThrow(/listener is required/);
+
+    // A boot-time key keeps its value: the matching pattern must not fire.
+    await store.write(testScope, [{ key: 'sentinel.boot', value: 'b' }], {
+      actor: 'test',
+      now: new Date().toISOString(),
+    });
+    await local.refresh();
+    expect(prefix).toEqual([]);
+    expect(exact).toEqual([]);
+
+    await store.write(testScope, [{ key: 'other.flag', value: 'on' }], {
+      actor: 'test',
+      now: new Date().toISOString(),
+    });
+    await local.refresh();
+    expect(prefix).toEqual([]);
+
+    await store.write(
+      testScope,
+      [
+        { key: 'sentinel.mode', value: 'block' },
+        { key: 'checkout.timeoutMs', value: 5000 },
+      ],
+      { actor: 'test', now: new Date().toISOString() },
+    );
+    await local.refresh();
+    expect(prefix).toEqual([['sentinel.mode', 'checkout.timeoutMs']]);
+    expect(exact).toEqual([['sentinel.mode', 'checkout.timeoutMs']]);
+  });
 });
