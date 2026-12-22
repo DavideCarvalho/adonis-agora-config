@@ -35,6 +35,7 @@ import {
 export class MemoryStore implements ConfigStore {
   readonly #versions = new Map<string, ConfigDocument[]>();
   readonly #audit: ConfigAuditRecord[] = [];
+  readonly #opened = new Map<string, ConfigDocument>();
   readonly #sealer: DocumentSealer;
   /** app → its public keys, in registration order (the latest registration last). */
   readonly #tenantKeys = new Map<string, TenantPublicKey[]>();
@@ -64,7 +65,17 @@ export class MemoryStore implements ConfigStore {
   }
 
   async read(scope: ConfigScope): Promise<ConfigDocument | null> {
-    return this.#latest(scope);
+    const key = scopeKey(scope);
+    const sealed = this.#versions.get(key)?.at(-1);
+    if (!sealed) {
+      this.#opened.delete(key);
+      return null;
+    }
+    const cached = this.#opened.get(key);
+    if (cached && cached.version === sealed.version) return cached;
+    const document = await this.#sealer.openDocument(sealed);
+    this.#opened.set(key, document);
+    return document;
   }
 
   async readVersion(scope: ConfigScope, version: number): Promise<ConfigDocument | null> {
@@ -132,8 +143,10 @@ export class MemoryStore implements ConfigStore {
         )),
       );
     }
+    const written = this.#sealer.withPublicFingerprint(document);
+    this.#opened.set(key, written);
     return {
-      document: this.#sealer.withPublicFingerprint(document),
+      document: written,
       changed: result.changed,
       touched: result.touched,
     };
@@ -158,6 +171,7 @@ export class MemoryStore implements ConfigStore {
       current &&
       fingerprintOf(current.entries, this.#sealer.fingerprintOptions) === fingerprint
     ) {
+      this.#opened.set(scopeKey(scope), current);
       return { document: current, changed: false };
     }
     const document: ConfigDocument = {
@@ -182,7 +196,9 @@ export class MemoryStore implements ConfigStore {
       ...(context.message !== undefined ? { message: context.message } : {}),
       at: context.now,
     });
-    return { document: this.#sealer.withPublicFingerprint(document), changed: true };
+    const written = this.#sealer.withPublicFingerprint(document);
+    this.#opened.set(key, written);
+    return { document: written, changed: true };
   }
 
   async listAudit(

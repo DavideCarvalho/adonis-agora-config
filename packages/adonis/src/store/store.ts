@@ -60,15 +60,14 @@ export interface ConfigStore {
   read(scope: ConfigScope): Promise<ConfigDocument | null>;
   /**
    * The latest version number of a scope (0 when empty), without reading or decrypting the entries.
-   * Optional: the control plane uses it to answer a conditional GET with `304` cheaply.
+   * The control plane uses it to answer a conditional GET with `304` cheaply.
    */
-  latestVersion?(scope: ConfigScope): Promise<number>;
+  latestVersion(scope: ConfigScope): Promise<number>;
   /**
    * The latest version and public fingerprint of a scope (null when empty), without reading or
-   * decrypting the entries. Optional: the control plane uses it to detect changes on open SSE
-   * streams without a full read/decrypt; stores without it fall back to `read`.
+   * decrypting the entries. The control plane uses it for SSE streams and change detection.
    */
-  latestSummary?(scope: ConfigScope): Promise<{ version: number; fingerprint: string } | null>;
+  latestSummary(scope: ConfigScope): Promise<{ version: number; fingerprint: string } | null>;
   /** One past version. */
   readVersion(scope: ConfigScope, version: number): Promise<ConfigDocument | null>;
   /** Versions of a scope, newest first. */

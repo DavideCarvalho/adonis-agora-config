@@ -317,7 +317,7 @@ export class ControlPlane {
     // A conditional GET for the current version is answered from the version number alone: no
     // decryption and no vault round trips for a tenant polling an unchanged scope.
     const conditional = ctx.request.header('if-none-match');
-    if (conditional && this.options.store.latestVersion) {
+    if (conditional) {
       const current = await this.options.store.latestVersion(scope);
       const etag = etagOf(scope.app, scope.environment, scope.label, current);
       if (etagMatches(conditional, etag)) {
@@ -501,19 +501,6 @@ export class ControlPlane {
     }
   }
 
-  /**
-   * The latest version and public fingerprint of a scope, without opening (decrypting) the
-   * document when the store supports the metadata read. Falls back to a full read for stores that
-   * only implement `read`.
-   */
-  async #latestSummary(
-    scope: ConfigScope,
-  ): Promise<{ version: number; fingerprint: string } | null> {
-    if (this.options.store.latestSummary) return this.options.store.latestSummary(scope);
-    const document = await this.options.store.read(scope);
-    return document ? { version: document.version, fingerprint: document.fingerprint } : null;
-  }
-
   /** SSE: `event: config` on every change; closes when the token expires. */
   async stream(ctx: HttpContext) {
     const verified = await this.#authenticate(ctx, CONFIG_SCOPES.read);
@@ -524,7 +511,7 @@ export class ControlPlane {
     const send = (chunk: string) => {
       if (!body.writableEnded) body.write(chunk);
     };
-    const head = await this.#latestSummary(scope);
+    const head = await this.options.store.latestSummary(scope);
     let last = head?.fingerprint ?? '';
     const initial = head?.version ?? 0;
     send(`event: config\ndata: ${JSON.stringify({ version: initial, fingerprint: last })}\n\n`);
@@ -536,7 +523,7 @@ export class ControlPlane {
     };
     const check = async () => {
       try {
-        const current = await this.#latestSummary(scope);
+        const current = await this.options.store.latestSummary(scope);
         const fingerprint = current?.fingerprint ?? '';
         if (fingerprint === last) return;
         last = fingerprint;
@@ -548,14 +535,15 @@ export class ControlPlane {
       }
     };
     cleanups.push(
-      this.bus.subscribe((changed, version) => {
+      this.bus.subscribe((changed, _version) => {
         if (
           changed.app === scope.app &&
           changed.environment === scope.environment &&
           changed.label === scope.label
         ) {
-          last = '';
-          send(`event: config\ndata: ${JSON.stringify({ version, fingerprint: last })}\n\n`);
+          // Read the real version/fingerprint instead of emitting an empty fingerprint and
+          // waiting for the next poll to correct it.
+          void check();
         }
       }),
     );

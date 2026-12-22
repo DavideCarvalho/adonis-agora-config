@@ -116,6 +116,32 @@ describe('LucidStore', () => {
     ).toBe('hunter2');
   });
 
+  it('caches the opened latest document per version and refreshes it on write', async () => {
+    const s = await store();
+    await s.write(testScope, [{ key: 'p', value: 'hunter2', secret: true }], {
+      actor: 'ann',
+      now: at,
+    });
+    const first = await s.read(testScope);
+    const second = await s.read(testScope);
+    expect(second).toBe(first);
+    await s.write(testScope, [{ key: 'p', value: 'other', secret: true }], {
+      actor: 'ann',
+      now: at,
+    });
+    const third = await s.read(testScope);
+    expect(third).not.toBe(first);
+    expect(third?.version).toBe(2);
+    expect(third?.entries.p?.value).toBe('other');
+    // Another store instance over the same database sees the new version on its own.
+    const uncached = new LucidStore(s.db, {
+      secretCodec: testSecretCodec('lucid-test-key'),
+      cache: false,
+      now: () => at,
+    });
+    expect((await uncached.read(testScope))?.version).toBe(2);
+  });
+
   it('reports latestSummary from metadata, matching read', async () => {
     const s = await store();
     expect(await s.latestSummary(testScope)).toBeNull();

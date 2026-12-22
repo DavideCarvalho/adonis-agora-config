@@ -225,6 +225,8 @@ export function readOnlyConfigStore(store: ConfigStore): ConfigStore {
         } as T);
   return {
     read: async (scope) => redact(await store.read(scope)),
+    latestVersion: (scope) => store.latestVersion(scope),
+    latestSummary: (scope) => store.latestSummary(scope),
     readVersion: async (scope, version) => redact(await store.readVersion(scope, version)),
     listVersions: (scope, page) => store.listVersions(scope, page),
     listScopes: () => store.listScopes(),

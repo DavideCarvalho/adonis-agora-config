@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConfigAdmin } from '../../src/admin.js';
 import { ControlPlane } from '../../src/http/control_plane.js';
 import { memoryConfig, seedConfig, testScope } from '../../src/testing/index.js';
 import type { TenantVerifier } from '../../src/topology/verify.js';
@@ -118,27 +117,6 @@ describe('control plane SSE metadata reads', () => {
     mock.req.emit('close');
   });
 
-  it('falls back to a single read when the store has no latestSummary', async () => {
-    const store = memoryConfig();
-    await seedConfig(store, testScope, [['a', 1]]);
-    const calls = { read: 0 };
-    const read = store.read.bind(store);
-    store.read = async (scope) => {
-      calls.read += 1;
-      return read(scope);
-    };
-    store.latestSummary = undefined;
-    const controlPlane = new ControlPlane({ store, verifyTenant, environment: 'production' });
-
-    const intervals = captureIntervals();
-    const mock = makeCtx();
-    await controlPlane.stream(mock.ctx);
-    intervals.restore();
-
-    expect(calls.read).toBe(1);
-    mock.req.emit('close');
-  });
-
   it('checks changes on the 15s tick through latestSummary, not read', async () => {
     const store = memoryConfig();
     await seedConfig(store, testScope, [['a', 1]]);
@@ -168,20 +146,20 @@ describe('control plane SSE metadata reads', () => {
     stream.setEncoding('utf8');
     stream.on('data', (chunk: string) => chunks.push(chunk));
 
-    const admin = new ConfigAdmin({
-      store,
-      onChange: (scope, version) => controlPlane.bus.publish(scope, version),
+    await store.write(testScope, [{ key: 'a', value: 2 }], {
+      actor: 'tester',
+      now: new Date().toISOString(),
     });
-    await admin.setEntry(testScope, 'a', { value: 2 }, { actor: 'tester' });
-    // The bus event writes its own chunk (fingerprint ''); the tick below must notice the version
-    // change through metadata alone and emit the real version and fingerprint.
     poll();
     await lastSummary;
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(calls.read).toBe(0);
     expect(calls.latestSummary).toBe(2);
-    expect(chunks.join('')).toContain('"version":2,"fingerprint":"');
+    const expected = await store.read(testScope);
+    expect(chunks.join('')).toContain(
+      JSON.stringify({ version: 2, fingerprint: expected!.fingerprint }),
+    );
     mock.req.emit('close');
   });
 });

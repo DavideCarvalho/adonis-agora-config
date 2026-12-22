@@ -32,6 +32,7 @@ import {
   type ResealReport,
   resealStoredEntry,
   type StorePage,
+  scopeKey,
   type TenantPublicKey,
   type TouchedEntry,
   type VersionSummary,
@@ -52,7 +53,16 @@ export interface LucidStoreOptions {
   secrets?: 'open' | 'redact';
   /** Clock, so tests can pin timestamps. */
   now?: () => string;
+  /**
+   * Keep the last opened (decrypted) document of each scope in memory and validate it with a
+   * metadata read on `read()`. Default `true`. Returned documents are shared and must be treated
+   * as immutable.
+   */
+  cache?: boolean;
 }
+
+/** Maximum opened documents kept by one store (oldest scope evicted first). */
+const DOCUMENT_CACHE_LIMIT = 256;
 
 interface VersionRow {
   app: string;
@@ -103,6 +113,8 @@ export class LucidStore implements ConfigStore {
   readonly dialect: Dialect;
   readonly #sealer: DocumentSealer;
   readonly #now: () => string;
+  readonly #cacheEnabled: boolean;
+  readonly #cache = new Map<string, ConfigDocument>();
 
   constructor(
     db: SqlDatabase,
@@ -114,6 +126,19 @@ export class LucidStore implements ConfigStore {
     this.dialect = dialectOf(this.db);
     this.#sealer = new DocumentSealer(options.secretCodec, options.secrets ?? 'open');
     this.#now = options.now ?? (() => new Date().toISOString());
+    this.#cacheEnabled = options.cache !== false;
+  }
+
+  #remember(scope: ConfigScope, document: ConfigDocument): void {
+    if (!this.#cacheEnabled) return;
+    const key = scopeKey(scope);
+    this.#cache.delete(key);
+    while (this.#cache.size >= DOCUMENT_CACHE_LIMIT) {
+      const oldest = this.#cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.#cache.delete(oldest);
+    }
+    this.#cache.set(key, document);
   }
 
   /** Creates this package's tables (idempotent), unless `autoCreateSchema: false`. */
@@ -162,7 +187,24 @@ export class LucidStore implements ConfigStore {
   }
 
   async read(scope: ConfigScope): Promise<ConfigDocument | null> {
-    return this.#latest(this.db, scope);
+    if (!this.#cacheEnabled) return this.#latest(this.db, scope);
+    const summary = await this.latestSummary(scope);
+    const key = scopeKey(scope);
+    if (!summary) {
+      this.#cache.delete(key);
+      return null;
+    }
+    const cached = this.#cache.get(key);
+    if (
+      cached &&
+      cached.version === summary.version &&
+      cached.fingerprint === summary.fingerprint
+    ) {
+      return cached;
+    }
+    const document = await this.#latest(this.db, scope);
+    if (document) this.#remember(scope, document);
+    return document;
   }
 
   async latestVersion(scope: ConfigScope): Promise<number> {
@@ -347,8 +389,10 @@ export class LucidStore implements ConfigStore {
           const result = applyChanges(current, changes, context, this.#sealer.fingerprintOptions);
           const document = withScope(result.document, scope);
           if (result.changed) await this.#insert(trx, document, result.touched, context);
+          const written = this.#sealer.withPublicFingerprint(document);
+          this.#remember(scope, written);
           return {
-            document: this.#sealer.withPublicFingerprint(document),
+            document: written,
             changed: result.changed,
             touched: result.touched,
           };
@@ -392,6 +436,7 @@ export class LucidStore implements ConfigStore {
             current &&
             fingerprintOf(current.entries, this.#sealer.fingerprintOptions) === document.fingerprint
           ) {
+            this.#remember(scope, current);
             return { document: current, changed: false };
           }
           await query(
@@ -432,7 +477,9 @@ export class LucidStore implements ConfigStore {
               context.now,
             ],
           );
-          return { document: this.#sealer.withPublicFingerprint(document), changed: true };
+          const written = this.#sealer.withPublicFingerprint(document);
+          this.#remember(scope, written);
+          return { document: written, changed: true };
         });
       } catch (error) {
         lastError = error;

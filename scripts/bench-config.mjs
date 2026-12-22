@@ -354,6 +354,8 @@ async function runRound(root) {
 
     // 3. Conditional GET (304) and full GET through the real handler.
     const runGet = async (headers, ops) => {
+      const warmup = makeCtx({ headers });
+      await cp.getConfig(warmup.ctx);
       reset();
       const started = performance.now();
       const cpuStart = process.cpuUsage();

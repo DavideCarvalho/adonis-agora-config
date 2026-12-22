@@ -65,6 +65,25 @@ describe('MemoryStore', () => {
     expect((await s.readVersion(testScope, 1))?.entries['db.port']).toBeUndefined();
   });
 
+  it('caches the opened latest document per version and refreshes it on write', async () => {
+    const s = store();
+    await s.write(testScope, [{ key: 'p', value: 'hunter2', secret: true }], {
+      actor: 'ann',
+      now: at,
+    });
+    const first = await s.read(testScope);
+    const second = await s.read(testScope);
+    expect(second).toBe(first);
+    await s.write(testScope, [{ key: 'p', value: 'other', secret: true }], {
+      actor: 'ann',
+      now: at,
+    });
+    const third = await s.read(testScope);
+    expect(third).not.toBe(first);
+    expect(third?.version).toBe(2);
+    expect(third?.entries.p?.value).toBe('other');
+  });
+
   it('reports latestSummary without opening secrets', async () => {
     const s = store();
     expect(await s.latestSummary(testScope)).toBeNull();
