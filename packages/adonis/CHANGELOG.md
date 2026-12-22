@@ -1,5 +1,13 @@
 # @adonis-agora/config
 
+## 1.3.1
+
+### Patch Changes
+
+- [#54](https://github.com/DavideCarvalho/adonis-agora-config/pull/54) [`d08f023`](https://github.com/DavideCarvalho/adonis-agora-config/commit/d08f0236df6991a5f61401ae8927cb67f17ad2ab) Thanks [@DavideCarvalho](https://github.com/DavideCarvalho)! - Avoid full document reads and secret decryptions on control-plane SSE streams: add an optional
+  `latestSummary` store read used for the initial event and the 15 s change check, and read the
+  stream's starting version/fingerprint once instead of twice.
+
 ## 1.3.0
 
 ### Minor Changes
