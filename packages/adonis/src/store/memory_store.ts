@@ -52,6 +52,17 @@ export class MemoryStore implements ConfigStore {
     return this.#versions.get(scopeKey(scope))?.at(-1)?.version ?? 0;
   }
 
+  async latestSummary(
+    scope: ConfigScope,
+  ): Promise<{ version: number; fingerprint: string } | null> {
+    const sealed = this.#versions.get(scopeKey(scope))?.at(-1);
+    if (!sealed) return null;
+    return {
+      version: sealed.version,
+      fingerprint: this.#sealer.publicFingerprint(sealed.fingerprint),
+    };
+  }
+
   async read(scope: ConfigScope): Promise<ConfigDocument | null> {
     return this.#latest(scope);
   }
