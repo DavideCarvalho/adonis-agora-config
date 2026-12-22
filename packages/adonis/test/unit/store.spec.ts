@@ -65,6 +65,30 @@ describe('MemoryStore', () => {
     expect((await s.readVersion(testScope, 1))?.entries['db.port']).toBeUndefined();
   });
 
+  it('reports latestSummary without opening secrets', async () => {
+    const s = store();
+    expect(await s.latestSummary(testScope)).toBeNull();
+    await s.write(
+      testScope,
+      [
+        { key: 'a', value: 1 },
+        { key: 'p', value: 'hunter2', secret: true },
+      ],
+      { actor: 'ann', now: at },
+    );
+    const document = await s.read(testScope);
+    expect(await s.latestSummary(testScope)).toEqual({
+      version: document!.version,
+      fingerprint: document!.fingerprint,
+    });
+    await s.write(testScope, [{ key: 'a', value: 2 }], { actor: 'ann', now: at });
+    const next = await s.read(testScope);
+    expect(await s.latestSummary(testScope)).toEqual({
+      version: next!.version,
+      fingerprint: next!.fingerprint,
+    });
+  });
+
   it('is a no-op when nothing changed, and only bumps the version when something did', async () => {
     const s = store();
     await s.write(testScope, [{ key: 'a', value: 1 }], { actor: 'ann', now: at });

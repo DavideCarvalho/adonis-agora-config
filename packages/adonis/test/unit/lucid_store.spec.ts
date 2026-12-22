@@ -116,6 +116,30 @@ describe('LucidStore', () => {
     ).toBe('hunter2');
   });
 
+  it('reports latestSummary from metadata, matching read', async () => {
+    const s = await store();
+    expect(await s.latestSummary(testScope)).toBeNull();
+    await s.write(
+      testScope,
+      [
+        { key: 'a', value: 1 },
+        { key: 'p', value: 'hunter2', secret: true },
+      ],
+      { actor: 'ann', now: at },
+    );
+    const document = await s.read(testScope);
+    expect(await s.latestSummary(testScope)).toEqual({
+      version: document!.version,
+      fingerprint: document!.fingerprint,
+    });
+    await s.write(testScope, [{ key: 'a', value: 2 }], { actor: 'ann', now: at });
+    const next = await s.read(testScope);
+    expect(await s.latestSummary(testScope)).toEqual({
+      version: next!.version,
+      fingerprint: next!.fingerprint,
+    });
+  });
+
   it('creates its tables and versions writes', async () => {
     const s = await store();
     const one = await s.write(testScope, [{ key: 'a', value: 1 }], { actor: 'ann', now: at });

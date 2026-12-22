@@ -501,6 +501,19 @@ export class ControlPlane {
     }
   }
 
+  /**
+   * The latest version and public fingerprint of a scope, without opening (decrypting) the
+   * document when the store supports the metadata read. Falls back to a full read for stores that
+   * only implement `read`.
+   */
+  async #latestSummary(
+    scope: ConfigScope,
+  ): Promise<{ version: number; fingerprint: string } | null> {
+    if (this.options.store.latestSummary) return this.options.store.latestSummary(scope);
+    const document = await this.options.store.read(scope);
+    return document ? { version: document.version, fingerprint: document.fingerprint } : null;
+  }
+
   /** SSE: `event: config` on every change; closes when the token expires. */
   async stream(ctx: HttpContext) {
     const verified = await this.#authenticate(ctx, CONFIG_SCOPES.read);
@@ -511,8 +524,9 @@ export class ControlPlane {
     const send = (chunk: string) => {
       if (!body.writableEnded) body.write(chunk);
     };
-    let last = (await this.options.store.read(scope))?.fingerprint ?? '';
-    const initial = (await this.options.store.read(scope))?.version ?? 0;
+    const head = await this.#latestSummary(scope);
+    let last = head?.fingerprint ?? '';
+    const initial = head?.version ?? 0;
     send(`event: config\ndata: ${JSON.stringify({ version: initial, fingerprint: last })}\n\n`);
 
     const cleanups: Array<() => void> = [];
@@ -522,12 +536,12 @@ export class ControlPlane {
     };
     const check = async () => {
       try {
-        const document = await this.options.store.read(scope);
-        const fingerprint = document?.fingerprint ?? '';
+        const current = await this.#latestSummary(scope);
+        const fingerprint = current?.fingerprint ?? '';
         if (fingerprint === last) return;
         last = fingerprint;
         send(
-          `event: config\ndata: ${JSON.stringify({ version: document?.version ?? 0, fingerprint })}\n\n`,
+          `event: config\ndata: ${JSON.stringify({ version: current?.version ?? 0, fingerprint })}\n\n`,
         );
       } catch {
         // keep the stream; the tenant polls too

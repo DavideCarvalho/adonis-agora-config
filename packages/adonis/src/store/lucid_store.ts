@@ -176,6 +176,24 @@ export class LucidStore implements ConfigStore {
     return rows[0] ? toNumber(rows[0].version) : 0;
   }
 
+  async latestSummary(
+    scope: ConfigScope,
+  ): Promise<{ version: number; fingerprint: string } | null> {
+    const rows = await query<{ version: number | string; fingerprint: string }>(
+      this.db,
+      `SELECT version, fingerprint FROM config_versions
+       WHERE app = ? AND environment = ? AND label = ?
+       ORDER BY version DESC LIMIT 1`,
+      [scope.app, scope.environment, scope.label],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      version: toNumber(row.version),
+      fingerprint: this.#sealer.publicFingerprint(row.fingerprint),
+    };
+  }
+
   async readVersion(scope: ConfigScope, version: number): Promise<ConfigDocument | null> {
     const rows = await query<VersionRow>(
       this.db,
